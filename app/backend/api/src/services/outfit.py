@@ -198,6 +198,12 @@ def get_visible_outfits(db: Database, user_id: str) -> List[models.Outfit]:
     return [models.Outfit(**o) for o in data]
 
 
+def rerender_body(db: Database, body_id: str) -> None:
+    """The body changed (restored version): its outfits render again"""
+    for o in _db("Error retrieving outfits", outfits_repo.find_outfits_by_body, db, body_id):
+        _queue_render(db, _get_outfit(db, o["_id"]))
+
+
 def move_off_body(db: Database, body_id: str, to_body_id: str) -> None:
     """A deleted body's outfits: dressed on `to_body_id` instead, re-rendered"""
     data = _db("Error retrieving outfits", outfits_repo.find_outfits_by_body, db, body_id)

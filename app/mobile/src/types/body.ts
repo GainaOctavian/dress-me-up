@@ -20,9 +20,36 @@ export interface Body {
   input_cm?: Partial<Record<MeasurementKey, number>>;
   status?: "building" | "ready" | "failed";
   error?: string | null;
+  notes?: string[]; // what the fit couldn't match (e.g. beyond the body model's range)
+  pending?: (SaveMyBody & Record<string, unknown>) | null; // being built, or the one that failed
+  previous?: { gender: "male" | "female"; input_cm: Partial<Record<MeasurementKey, number>>; measurements_cm: Record<string, number> } | null;
 }
 
-export type MeasurementKey = "height_cm" | "weight_kg" | "chest_cm" | "waist_cm" | "hips_cm";
+export interface MeasureJob {
+  id: string;
+  status: "queued" | "done" | "failed";
+  result: Partial<Record<"chest_cm" | "waist_cm" | "hips_cm", number>>;
+  error?: string | null; // what to fix in the photos
+}
+
+export type MeasurementKey =
+  | "height_cm"
+  | "weight_kg"
+  | "chest_cm"
+  | "waist_cm"
+  | "hips_cm"
+  // detailed (tailor's) measurements, behind "More measurements"
+  | "neck_cm"
+  | "shoulder_width_cm"
+  | "underbust_cm"
+  | "belly_cm"
+  | "upper_arm_cm"
+  | "forearm_cm"
+  | "wrist_cm"
+  | "arm_length_cm"
+  | "thigh_cm"
+  | "calf_cm"
+  | "inseam_cm";
 
 export interface SaveMyBody extends Partial<Record<MeasurementKey, number>> {
   gender: "male" | "female";

@@ -27,6 +27,14 @@ def delete_body_by_id(db: Database, body_id: str):
     return collection.delete_one({"_id": body_id})
 
 
+def insert_measure_job(db: Database, job: models.BodyMeasureJob):
+    return db.get_collection(models.BodyMeasureJob.COLLECTION_NAME).insert_one(job.model_dump(by_alias=True))
+
+
+def find_measure_job(db: Database, job_id: str):
+    return db.get_collection(models.BodyMeasureJob.COLLECTION_NAME).find_one({"_id": job_id})
+
+
 def find_body_by_id(db: Database, body_id: str):
     collection = db.get_collection(models.Body.COLLECTION_NAME)
     return collection.find_one({"_id": body_id})

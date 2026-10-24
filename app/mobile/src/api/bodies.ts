@@ -2,7 +2,8 @@ import { useEffect, useState } from "react";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { apiClient } from "./client";
 import { cached, cacheKey } from "./cache";
-import { Body, SaveMyBody } from "../types/body";
+import { Body, MeasureJob, SaveMyBody } from "../types/body";
+import { appendFile, shrink } from "./images";
 import { useAuth } from "../hooks/useAuth";
 
 // Pose images are immutable; URLs are presigned for 24h, so the list is
@@ -33,9 +34,41 @@ export async function saveMyBody(token: string, payload: SaveMyBody): Promise<Bo
   return body;
 }
 
+// Back to the version before the last rebuild (instant: the server keeps both)
+export async function restoreMyBody(token: string): Promise<Body> {
+  const { body } = await apiClient.postJsonWithAuth<{ body: Body }>("/bodies/me/restore", token);
+  await getBodies(token, { forceRefresh: true });
+  return body;
+}
+
 export async function deleteMyBody(token: string): Promise<void> {
   await apiClient.deleteWithAuth<void>("/bodies/me", token);
   await getBodies(token, { forceRefresh: true });
+}
+
+// Plan 16a step 2: girths from a front (+ side) photo. The worker measures
+// and deletes the photos; poll the job until it's done or failed.
+export async function measureFromPhotos(
+  token: string,
+  heightCm: number,
+  front: { uri: string; width?: number },
+  side?: { uri: string; width?: number }
+): Promise<MeasureJob> {
+  const form = new FormData();
+  form.append("height_cm", String(heightCm));
+  await appendFile(form, "front", await shrink(front.uri, front.width));
+  if (side) await appendFile(form, "side", await shrink(side.uri, side.width));
+  return (await apiClient.postMultipartWithAuth<{ job: MeasureJob }>("/bodies/me/measure", token, form)).job;
+}
+
+export async function waitForMeasure(token: string, jobId: string, timeoutMs = 120_000): Promise<MeasureJob> {
+  const deadline = Date.now() + timeoutMs;
+  for (;;) {
+    const { job } = await apiClient.getWithAuth<{ job: MeasureJob }>(`/bodies/me/measure/${jobId}`, token);
+    if (job.status !== "queued") return job;
+    if (Date.now() > deadline) throw new Error("Measuring is taking too long. Please try again.");
+    await new Promise((r) => setTimeout(r, 2000));
+  }
 }
 
 export const myBody = (bodies: Body[] | null) => bodies?.find((b) => b.kind === "user") ?? null;

@@ -73,7 +73,10 @@ def _model():
     import anny
     import torch
     torch.set_num_threads(int(os.getenv("RENDER_THREADS", "8")))
-    return anny.Anny(topology="anny-full").to(dtype=torch.float32)
+    # same shape space as bodies.model(): user bodies carry local modifiers and
+    # phenotypes past 0..1 (plan 16)
+    return anny.Anny(topology="anny-full", local_changes="default",
+                     extrapolate_phenotypes=True).to(dtype=torch.float32)
 
 
 @lru_cache(maxsize=16)
@@ -82,7 +85,9 @@ def _posed(body: dress.BodySpec, pose_id: str):
     import torch
     m = _model()
     pose = torch.from_numpy(np.asarray(body.params[pose_id], dtype=np.float32))
-    out = m(pose_parameters=pose[None], phenotype_kwargs=body.pheno)
+    local = set(m.local_change_labels)
+    out = m(pose_parameters=pose[None], phenotype_kwargs={k: v for k, v in body.pheno.items() if k not in local},
+            local_changes_kwargs={k: v for k, v in body.pheno.items() if k in local})
     joints = dict(zip(m.bone_labels, out["bone_poses"][0, :, :3, 3].numpy()))
     return out["vertices"][0].numpy(), joints
 

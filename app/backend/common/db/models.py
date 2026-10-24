@@ -217,6 +217,26 @@ class ImageAsset(BaseModel):
         populate_by_name = True
 
 
+class BodyMeasureJob(BaseModel):
+    """Plan 16a step 2: girths measured from the user's photos by the worker.
+    The photos live under bodies/<owner>/measure/<job>/ only until the worker
+    has read them; the doc expires after a day (TTL index on created_at)."""
+    id: str = Field(default_factory=generate_id, alias="_id")
+    owner_id: str
+    height_cm: float
+    front_key: str
+    side_key: Optional[str] = None
+    status: str = "queued"  # queued | done | failed
+    result: Dict[str, float] = Field(default_factory=dict)  # chest_cm, waist_cm, hips_cm
+    error: Optional[str] = None  # what to fix in the photos
+    created_at: UtcDatetime = Field(default_factory=lambda: datetime.now(timezone.utc))
+
+    COLLECTION_NAME: ClassVar[str] = "body_measure_jobs"
+
+    class Config:
+        populate_by_name = True
+
+
 class BodyKind(str, Enum):
     MANNEQUIN = "mannequin"
     USER = "user"
@@ -233,6 +253,17 @@ class BodyPose(BaseModel):
     params_key: Optional[str] = None
 
 
+class BodyVersion(BaseModel):
+    """A built user body (plan 16): kept as `Body.previous` when a rebuild
+    replaces it, so the user can go back."""
+    gender: str
+    input_cm: Dict[str, float] = Field(default_factory=dict)
+    poses: Dict[str, BodyPose] = Field(default_factory=dict)
+    measurements_cm: Dict[str, float] = Field(default_factory=dict)
+    phenotype: Dict[str, float] = Field(default_factory=dict)
+    notes: List[str] = Field(default_factory=list)
+
+
 class Body(BaseModel):
     """A body garments are fitted onto (plan 12): built-in mannequins
     (owner_id None, fixed ids) and the user's own body (plan 16a: one per
@@ -244,12 +275,22 @@ class Body(BaseModel):
     format: int = 1
     poses: Dict[str, BodyPose]
     measurements_cm: Dict[str, float] = Field(default_factory=dict)  # measured on the built body
-    # user bodies: what they typed (height_cm, weight_kg, chest/waist/hips_cm),
-    # the build's state and the Anny phenotype fitted to it
+    # user bodies: what they typed for this version (height_cm, weight_kg,
+    # chest/waist/hips_cm), the Anny phenotype fitted to it and what the fit
+    # couldn't match (`notes`, for the user)
     input_cm: Dict[str, float] = Field(default_factory=dict)
+    phenotype: Dict[str, float] = Field(default_factory=dict)
+    notes: List[str] = Field(default_factory=list)
+    # a rebuild: `pending` = {gender, height_cm, ...} being built (the version
+    # above stays until it succeeds); the version it replaced -> `previous`
     status: str = "ready"  # building | ready | failed
     error: Optional[str] = None
-    phenotype: Dict[str, float] = Field(default_factory=dict)
+    pending: Optional[Dict[str, Any]] = None
+    previous: Optional[BodyVersion] = None
+
+    def version(self) -> BodyVersion:
+        return BodyVersion(gender=self.gender, input_cm=self.input_cm, poses=self.poses,
+                           measurements_cm=self.measurements_cm, phenotype=self.phenotype, notes=self.notes)
     created_at: UtcDatetime = Field(
         default_factory=lambda: datetime.now(timezone.utc)
     )

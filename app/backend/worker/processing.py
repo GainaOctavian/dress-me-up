@@ -61,6 +61,15 @@ def _drop_small_parts(alpha: np.ndarray, keep_ratio: float = 0.05) -> np.ndarray
     return alpha * keep
 
 
+def person_alpha(image: Image.Image) -> np.ndarray:
+    """A person's matte on the whole photo (no crop: the body measurement
+    checks the edges for a cut-off head or feet), longest side 1600 px."""
+    from rembg import remove
+    rgb_img = image.convert("RGB")
+    rgb_img.thumbnail((1600, 1600))
+    return np.asarray(remove(rgb_img, session=_rembg_session()).getchannel("A"))
+
+
 def cut_out(image: Image.Image) -> Image.Image:
     """RGBA with a transparent background, cropped to the item."""
     from rembg import remove

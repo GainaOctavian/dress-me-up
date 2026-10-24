@@ -110,6 +110,16 @@ export const apiClient = {
 
   postForm: <T>(path: string, form: URLSearchParams) =>
     requestForm<T>(path, form),
+
+  // multipart (files): no Content-Type, fetch sets it with the boundary
+  postMultipartWithAuth: async <T>(path: string, token: string, form: FormData) =>
+    handleResponse<T>(
+      await send(`${API_BASE_URL}${path}`, {
+        method: "POST",
+        headers: { Authorization: `Bearer ${token}` },
+        body: form,
+      })
+    ),
 };
 
 // Errors are thrown as Error(responseText); FastAPI sends {"detail": "..."}.

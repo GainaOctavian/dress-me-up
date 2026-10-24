@@ -20,7 +20,7 @@ from app.backend.common import queue
 from app.backend.common.db import models
 from app.backend.common.db.db import get_db
 from app.backend.common.storage import s3
-from app.backend.worker import anchors, processing
+from app.backend.worker import anchors, body_measure, processing
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
 log = logging.getLogger("worker")
@@ -147,10 +147,56 @@ def on_message(channel, method, _props, body):
     channel.basic_ack(delivery_tag=method.delivery_tag)
 
 
+def _measure_jobs():
+    return get_db().get_collection(models.BodyMeasureJob.COLLECTION_NAME)
+
+
+def _drop_photos(job: dict) -> None:
+    for key in (job.get("front_key"), job.get("side_key")):
+        if key:
+            try:
+                s3.delete(key)
+            except Exception:
+                log.exception("measure %s: photo %s not deleted", job["_id"], key)
+
+
+def measure_body(job_id: str) -> None:
+    """Plan 16a step 2: girths from the user's photos; the photos are
+    deleted whatever happens."""
+    job = _measure_jobs().find_one({"_id": job_id})
+    if not job or job.get("status") != "queued":
+        return
+    try:
+        load = lambda key: processing.person_alpha(Image.open(io.BytesIO(s3.get_bytes(key))))
+        side = load(job["side_key"]) if job.get("side_key") else None
+        result = body_measure.measure(load(job["front_key"]), job["height_cm"], side)
+        result.pop("rows")
+        _measure_jobs().update_one({"_id": job_id}, {"$set": {"status": "done", "result": result}})
+        log.info("measure %s: %s", job_id, result)
+    except body_measure.MeasureError as e:
+        _measure_jobs().update_one({"_id": job_id}, {"$set": {"status": "failed", "error": str(e)}})
+    except Exception:
+        log.exception("measure %s failed", job_id)
+        _measure_jobs().update_one({"_id": job_id}, {"$set": {
+            "status": "failed", "error": "We couldn't measure these photos. Please try again."}})
+    finally:
+        _drop_photos(job)
+
+
+def on_measure(channel, method, _props, body):
+    measure_body(json.loads(body)["job_id"])
+    channel.basic_ack(delivery_tag=method.delivery_tag)
+
+
 def sweep() -> None:
     """Re-queue assets stuck in ready/processing; delete uploads nobody
     attached within a day (picked a photo, then cancelled)."""
     now = datetime.now(timezone.utc)
+    # measure jobs nobody picked up (queue down): fail them, drop the photos
+    for job in _measure_jobs().find({"status": "queued", "created_at": {"$lt": now - timedelta(minutes=30)}}):
+        _measure_jobs().update_one({"_id": job["_id"]}, {"$set": {
+            "status": "failed", "error": "Measuring took too long. Please try again."}})
+        _drop_photos(job)
     stuck = _assets().find({"$or": [
         {"status": Status.READY, "uploaded_at": {"$lt": now - timedelta(minutes=5)}},
         {"status": Status.PROCESSING,
@@ -194,12 +240,13 @@ def main() -> None:
         try:
             connection = pika.BlockingConnection(pika.URLParameters(queue.RABBITMQ_URL))
             channel = connection.channel()
-            channel.queue_declare(queue=queue.IMAGE_QUEUE, durable=True)
             channel.basic_qos(prefetch_count=1)
-            channel.basic_consume(queue=queue.IMAGE_QUEUE, on_message_callback=on_message)
-            log.info("waiting for jobs on %s", queue.IMAGE_QUEUE)
+            for name, callback in ((queue.IMAGE_QUEUE, on_message), (queue.MEASURE_QUEUE, on_measure)):
+                channel.queue_declare(queue=name, durable=True)
+                channel.basic_consume(queue=name, on_message_callback=callback)
+            log.info("waiting for jobs on %s, %s", queue.IMAGE_QUEUE, queue.MEASURE_QUEUE)
             channel.start_consuming()
-        except pika.exceptions.AMQPConnectionError:
+        except (pika.exceptions.AMQPConnectionError, OSError):  # OSError: "rabbitmq" not resolvable yet
             log.warning("RabbitMQ unavailable, retrying in 5s")
             time.sleep(5)
 

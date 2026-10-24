@@ -23,7 +23,10 @@ export const MannequinSection: React.FC<{ version?: number }> = ({ version = 0 }
   const load = (forceRefresh = false) => {
     if (!token) return;
     getBodies(token, { forceRefresh })
-      .then(setBodies)
+      .then((bs) => {
+        setBodies(bs);
+        setError(null);
+      })
       .catch(() => setError("Could not load mannequins."));
   };
 

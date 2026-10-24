@@ -83,9 +83,11 @@ def build_body(body_id: str) -> None:
         return
     body = models.Body(**data)
     started = time.monotonic()
-    i = body.input_cm
-    pheno = bodies.fit_phenotype(body.gender, i["height_cm"], i["weight_kg"],
-                                 i.get("chest_cm"), i.get("waist_cm"), i.get("hips_cm"))
+    pending = dict(body.pending)
+    gender = pending.pop("gender")
+    girths = {k: v for k, v in pending.items() if k not in ("height_cm", "weight_kg")}
+    pheno = bodies.fit_phenotype(gender, pending["height_cm"], pending["weight_kg"], **girths)
+    notes = bodies.fit_notes(pheno, pending["height_cm"], pending["weight_kg"], **girths)
     poses = {}
     with tempfile.TemporaryDirectory() as tmp:
         spec = bodies.build(pheno, tmp)
@@ -99,20 +101,24 @@ def build_body(body_id: str) -> None:
             with open(os.path.join(tmp, f"{pose_id}.pose.npy"), "rb") as f:
                 s3.put_bytes(f"{stem}.npy", f.read(), "application/octet-stream")
             poses[pose_id] = models.BodyPose(image_key=f"{stem}.webp", params_key=f"{stem}.npy", **pose)
+    # the version shown until now becomes `previous` (the user can go back);
+    # the one before that is dropped
+    previous = body.version().model_dump() if body.poses else None
     result = col.update_one(
-        {"_id": body_id, "status": "building", "input_cm": body.input_cm},  # not re-saved meanwhile
-        {"$set": {"status": "ready", "error": None, "phenotype": pheno,
-                  "measurements_cm": spec["measurements_cm"],
-                  "poses": {k: p.model_dump() for k, p in poses.items()}}},
+        {"_id": body_id, "status": "building", "pending": body.pending},  # not re-saved meanwhile
+        {"$set": {"status": "ready", "error": None, "pending": None, "gender": gender, "input_cm": pending,
+                  "phenotype": pheno, "notes": notes, "measurements_cm": spec["measurements_cm"],
+                  "poses": {k: p.model_dump() for k, p in poses.items()}, "previous": previous}},
     )
     new_keys = {k for p in poses.values() for k in (p.image_key, p.params_key)}
     if result.modified_count == 0:  # changed or deleted while building: drop this build
         for k in new_keys:
             s3.delete(k)
         return
-    for p in body.poses.values():
+    kept = new_keys | {k for p in body.poses.values() for k in (p.image_key, p.params_key)}
+    for p in (body.previous.poses.values() if body.previous else ()):
         for k in (p.image_key, p.params_key):
-            if k and k not in new_keys:
+            if k and k not in kept:
                 s3.delete(k)
     n = backfill.queue_renders(db, {"body_id": body_id})
     log.info("body %s built in %.1fs (%s), %d outfit(s) re-rendering", body_id,
@@ -198,7 +204,7 @@ def main() -> None:
                 channel.basic_consume(queue=name, on_message_callback=callback)
             log.info("waiting for jobs on %s, %s", queue.RENDER_QUEUE, queue.BODY_QUEUE)
             channel.start_consuming()
-        except pika.exceptions.AMQPConnectionError:
+        except (pika.exceptions.AMQPConnectionError, OSError):  # OSError: "rabbitmq" not resolvable yet
             log.warning("RabbitMQ unavailable, retrying in 5s")
             time.sleep(5)
 

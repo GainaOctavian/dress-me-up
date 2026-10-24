@@ -8,6 +8,7 @@ import { WardrobeNavigator } from "./WardrobeNavigator";
 import { OutfitsNavigator } from "./OutfitsNavigator";
 import { SocialNavigator } from "./SocialNavigator";
 import { useTheme } from "../hooks/useTheme";
+import { BodyBuildWatcher } from "../components/body/BodyBuildWatcher";
 
 const Tab = createBottomTabNavigator();
 
@@ -16,6 +17,8 @@ export const AppNavigator = () => {
   const { colors } = useTheme();
 
   return (
+    <>
+    <BodyBuildWatcher />
     <Tab.Navigator
       screenOptions={({ route }) => ({
         headerShown: false,
@@ -45,5 +48,6 @@ export const AppNavigator = () => {
       <Tab.Screen name="Social" component={SocialNavigator} />
       <Tab.Screen name="Profile" component={ProfileScreen} />
     </Tab.Navigator>
+    </>
   );
 };

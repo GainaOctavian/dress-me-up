@@ -14,12 +14,23 @@ interface UploadTarget {
 const MAX_WIDTH = 1600;
 
 // Phone photos are 3-12 MB; a 1600px JPEG is plenty and uploads fast.
-async function shrink(uri: string, width?: number): Promise<string> {
+export async function shrink(uri: string, width?: number): Promise<string> {
   let ctx = ImageManipulator.manipulate(uri);
   if (!width || width > MAX_WIDTH) ctx = ctx.resize({ width: MAX_WIDTH });
   const image = await ctx.renderAsync();
   const result = await image.saveAsync({ compress: 0.8, format: SaveFormat.JPEG });
   return result.uri;
+}
+
+// A local JPEG as a multipart part.
+export async function appendFile(form: FormData, field: string, uri: string) {
+  if (Platform.OS === "web") {
+    form.append(field, await (await fetch(uri)).blob(), `${field}.jpg`);
+  } else {
+    // Expo's fetch (SDK 52+) rejects RN-style {uri, name, type} parts;
+    // expo-file-system's File implements Blob, so it's sent as bytes.
+    form.append(field, new File(uri) as unknown as Blob);
+  }
 }
 
 // Uploads a local photo straight to storage (presigned POST) and returns the
@@ -38,14 +49,7 @@ export async function uploadImage(
 
   const form = new FormData();
   Object.entries(target.fields).forEach(([k, v]) => form.append(k, v));
-  // S3 requires the file to be the last field
-  if (Platform.OS === "web") {
-    form.append("file", await (await fetch(jpeg)).blob(), "photo.jpg");
-  } else {
-    // Expo's fetch (SDK 52+) rejects RN-style {uri, name, type} parts;
-    // expo-file-system's File implements Blob, so it's sent as bytes.
-    form.append("file", new File(jpeg) as unknown as Blob);
-  }
+  await appendFile(form, "file", jpeg); // S3 requires the file to be the last field
 
   const res = await fetch(target.url, { method: "POST", body: form });
   if (!res.ok) {
