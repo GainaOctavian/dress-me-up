@@ -14,7 +14,8 @@ import { BodyCanvas } from "./BodyCanvas";
 type Photo = { uri: string; width?: number };
 
 // Plan 16a step 2, inside "My body": consent, a pose guide, a front (+ side)
-// photo -> the worker's chest/waist/hips, handed to the form to confirm.
+// photo -> the worker's measurements (chest, waist, hips, neck, thigh, calf,
+// shoulder width, inseam), handed to the form to confirm.
 export const PhotoMeasure: React.FC<{
   gender: "male" | "female";
   heightCm?: number;
@@ -93,7 +94,7 @@ export const PhotoMeasure: React.FC<{
   return (
     <View style={[styles.form, { marginTop: 4 }]}>
       <Text style={styles.memberSubtitle}>
-        Your photos are only used to measure chest, waist and hips, then deleted straight away. Nothing else
+        Your photos are only used to measure your body, then deleted straight away. Nothing else
         is kept, and nobody else sees them.
       </Text>
       <View style={styles.metaRow}>

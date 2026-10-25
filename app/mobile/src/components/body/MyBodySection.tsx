@@ -190,7 +190,7 @@ export const MyBodySection: React.FC<{ onChange?: () => void }> = ({ onChange })
           </Text>
           <TouchableOpacity onPress={() => setPhotos((p) => !p)} style={styles.secondaryButton}>
             <Text style={styles.secondaryButtonText}>
-              {photos ? "Hide photo measuring" : "Measure chest, waist and hips from photos"}
+              {photos ? "Hide photo measuring" : "Measure from photos"}
             </Text>
           </TouchableOpacity>
           {photos ? (
@@ -203,7 +203,8 @@ export const MyBodySection: React.FC<{ onChange?: () => void }> = ({ onChange })
                   ...Object.fromEntries(Object.entries(r).map(([k, n]) => [k, String(Math.round(n))])),
                 }));
                 setPhotos(false);
-                setNotice("Measured from your photos. Check the numbers, then build your body.");
+                setMore(true); // it fills some of the detailed ones too
+                setNotice("Measured from your photos. Check the numbers (arms aren't measured), then build your body.");
               }}
             />
           ) : null}

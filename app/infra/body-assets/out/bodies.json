@@ -10,12 +10,21 @@
    "proportions": 0.5
   },
   "measurements_cm": {
-   "height": 169.7,
-   "shoulder_width": 36.1,
-   "chest": 92.4,
-   "waist": 80.3,
-   "hips": 93.9,
-   "inseam": 79.4
+   "height": 168.6,
+   "chest": 94.4,
+   "underbust": 87.9,
+   "waist": 75.6,
+   "belly": 83.3,
+   "hips": 90.8,
+   "neck": 36.8,
+   "upper_arm": 28.0,
+   "forearm": 23.7,
+   "wrist": 14.1,
+   "thigh": 59.6,
+   "calf": 37.0,
+   "shoulder_width": 46.0,
+   "arm_length": 59.1,
+   "inseam": 79.3
   },
   "poses": {
    "neutral": {
@@ -527,12 +536,21 @@
    "proportions": 0.5
   },
   "measurements_cm": {
-   "height": 156.0,
-   "shoulder_width": 30.0,
-   "chest": 78.4,
-   "waist": 63.7,
-   "hips": 92.6,
-   "inseam": 72.7
+   "height": 156.8,
+   "chest": 82.7,
+   "underbust": 76.5,
+   "waist": 62.8,
+   "belly": 80.7,
+   "hips": 89.4,
+   "neck": 29.6,
+   "upper_arm": 23.3,
+   "forearm": 20.5,
+   "wrist": 14.1,
+   "thigh": 61.1,
+   "calf": 32.6,
+   "shoulder_width": 38.7,
+   "arm_length": 53.2,
+   "inseam": 73.0
   },
   "poses": {
    "neutral": {
