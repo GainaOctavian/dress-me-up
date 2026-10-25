@@ -28,7 +28,7 @@ export interface Body {
 export interface MeasureJob {
   id: string;
   status: "queued" | "done" | "failed";
-  result: Partial<Record<MeasurementKey, number>>; // chest, waist, hips, neck, thigh, calf, shoulder width, inseam
+  result: Partial<Record<MeasurementKey, number>>; // everything but underbust and belly
   error?: string | null; // what to fix in the photos
 }
 

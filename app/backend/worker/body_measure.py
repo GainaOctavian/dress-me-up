@@ -11,8 +11,9 @@ row between them is the waist, its widest below that the hips. Girth =
 ellipse of front width x side depth (no side photo: typical depth ratios).
 Also: neck (narrowest row under the head), shoulder width (widest row above
 the armpits), thigh (just under the crotch), calf (widest leg row lower
-down), inseam (crotch to soles). Arm girths and arm length need a pose
-model (the arm's angle in the photo): not measured.
+down), inseam (crotch to soles). With the joints of the front photo
+(worker/pose.py): arm length (shoulder -> elbow -> wrist) and the upper arm,
+forearm and wrist girths from the arm's width across the bone.
 
 Self-check: python -m app.backend.worker.body_measure
 """
@@ -32,7 +33,12 @@ GIRTHS = ("chest", "waist", "hips", "neck", "thigh", "calf")
 # calf/thigh 5-7%, shoulder width 8%.
 # ponytail: Anny's shapes, not people: recalibrate with real tape measures
 CALIBRATION = {"chest": 1.111, "waist": 1.009, "hips": 1.057, "neck": 0.821, "thigh": 1.188, "calf": 0.915,
-               "shoulder_width": 0.786, "inseam": 1.002}  # the last two: lengths, front photo only
+               "shoulder_width": 0.786, "inseam": 1.002,  # lengths, front photo only
+               # arms: front photo + joints only (the side view hides them against the body)
+               "upper_arm": 1.036, "forearm": 0.94, "wrist": 1.026, "arm_length": 1.128}
+ARM_AT = {"upper_arm": ("shoulder", "elbow", 0.5), "forearm": ("elbow", "wrist", 0.25),
+          "wrist": ("elbow", "wrist", 0.9)}  # where along the bone each girth is taken
+MIN_SCORE = 0.3  # pose joints below this are ignored
 CALIBRATION_FRONT_ONLY = {"chest": 1.167, "waist": 0.987, "hips": 0.918, "neck": 1.082, "thigh": 1.224, "calf": 0.94}
 
 
@@ -83,9 +89,52 @@ def _ellipse(width: float, depth: float) -> float:
     return math.pi * (3 * (a + b) - math.sqrt((3 * a + b) * (a + 3 * b)))
 
 
-def measure(front: np.ndarray, height_cm: float, side: Optional[np.ndarray] = None) -> Dict[str, float]:
-    """`front`/`side`: alpha masks (uint8) of the person. Returns GIRTHS +
-    shoulder_width + inseam, each `<name>_cm` (+ the rows used, for
+def _across(body: np.ndarray, p, d, limit: int) -> float:
+    """Width (px) of the silhouette through point p, perpendicular to the
+    direction d; 0 when it can't tell. The bone runs roughly through the
+    arm's middle, so one half more than twice the other means the arm lies
+    against the body (the inner half runs into the torso): neither twice the
+    short half (-14 cm on a 105 kg body) nor the whole run (+17) is right."""
+    n = np.array([-d[1], d[0]]) / np.linalg.norm(d)
+    halves = []
+    for sign in (1, -1):
+        for t in range(limit):
+            x, y = (np.asarray(p) + sign * t * n).round().astype(int)
+            if not (0 <= y < body.shape[0] and 0 <= x < body.shape[1]) or not body[y, x]:
+                break
+        halves.append(t)
+    if min(halves) == 0:
+        return 0.0
+    return float(sum(halves)) if max(halves) < 2 * min(halves) else 0.0
+
+
+def _arms(body: np.ndarray, cm: float, h: int, joints: Dict[str, tuple]) -> Dict[str, float]:
+    """Arm measurements (cm, uncalibrated) from the pose joints, both arms
+    averaged (an arm whose joints the model isn't sure of is skipped)."""
+    J = lambda k: np.array(joints[k][:2], float)
+    sides = [s for s in "lr" if all(joints[f"{j}_{s}"][2] >= MIN_SCORE for j in ("shoulder", "elbow", "wrist"))]
+    if not sides:
+        return {}
+    out = {"arm_length": np.mean([(np.linalg.norm(J(f"elbow_{s}") - J(f"shoulder_{s}"))
+                                   + np.linalg.norm(J(f"wrist_{s}") - J(f"elbow_{s}"))) * cm for s in sides])}
+    for name, (a, b, f) in ARM_AT.items():
+        widths = []
+        for s in sides:
+            pa, pb = J(f"{a}_{s}"), J(f"{b}_{s}")
+            # median of a few cuts round the spot: one cut can land on a fold
+            cuts = [_across(body, pa + (f + df) * (pb - pa), pb - pa, int(0.08 * h)) for df in (-0.04, -0.02, 0, 0.02, 0.04)]
+            if np.median(cuts) > 0:
+                widths.append(np.median(cuts))
+        if widths:
+            out[name] = math.pi * np.mean(widths) * cm  # an arm is about round
+    return out
+
+
+def measure(front: np.ndarray, height_cm: float, side: Optional[np.ndarray] = None,
+            joints: Optional[Dict[str, tuple]] = None) -> Dict[str, float]:
+    """`front`/`side`: alpha masks (uint8) of the person; `joints`: pose.joints
+    of the front photo (same pixels). Returns GIRTHS + shoulder_width +
+    inseam (+ the arms with joints), each `<name>_cm` (+ the rows used, for
     debugging). Raises MeasureError."""
     body = _silhouette(front, "front")
     top, h, cx = _frame(body)
@@ -158,6 +207,8 @@ def measure(front: np.ndarray, height_cm: float, side: Optional[np.ndarray] = No
         out[f"{name}_cm"] = round(float(_ellipse(w, d) * k), 1)
     out["shoulder_width_cm"] = round(float(width(shoulder) * cm * CALIBRATION["shoulder_width"]), 1)
     out["inseam_cm"] = round(float((top + h - crotch) * cm * CALIBRATION["inseam"]), 1)
+    for name, v in (_arms(body, cm, h, joints) if joints else {}).items():
+        out[f"{name}_cm"] = round(float(v * CALIBRATION[name]), 1)
     out["rows"] = {k: (r - top) / h for k, r in {**rows, "armpit": armpit, "crotch": crotch, "shoulder": shoulder}.items()}
     return out
 

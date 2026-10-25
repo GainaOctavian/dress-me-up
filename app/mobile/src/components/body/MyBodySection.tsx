@@ -204,7 +204,7 @@ export const MyBodySection: React.FC<{ onChange?: () => void }> = ({ onChange })
                 }));
                 setPhotos(false);
                 setMore(true); // it fills some of the detailed ones too
-                setNotice("Measured from your photos. Check the numbers (arms aren't measured), then build your body.");
+                setNotice("Measured from your photos. Check the numbers (empty ones couldn't be measured), then build your body.");
               }}
             />
           ) : null}

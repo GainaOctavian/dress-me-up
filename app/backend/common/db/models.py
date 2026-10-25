@@ -227,7 +227,7 @@ class BodyMeasureJob(BaseModel):
     front_key: str
     side_key: Optional[str] = None
     status: str = "queued"  # queued | done | failed
-    result: Dict[str, float] = Field(default_factory=dict)  # chest/waist/hips/neck/thigh/calf/shoulder_width/inseam _cm
+    result: Dict[str, float] = Field(default_factory=dict)  # every SaveMyBody _cm field but underbust/belly
     error: Optional[str] = None  # what to fix in the photos
     created_at: UtcDatetime = Field(default_factory=lambda: datetime.now(timezone.utc))
 

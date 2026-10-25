@@ -35,7 +35,7 @@ class BodyOut(BaseModel):
 class MeasureJobOut(BaseModel):
     id: str
     status: str  # queued | done | failed
-    result: Dict[str, float] = {}  # chest/waist/hips/neck/thigh/calf/shoulder_width/inseam _cm
+    result: Dict[str, float] = {}  # every SaveMyBody _cm field but underbust/belly
     error: Optional[str] = None
 
 

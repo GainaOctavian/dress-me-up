@@ -20,7 +20,7 @@ from app.backend.common import queue
 from app.backend.common.db import models
 from app.backend.common.db.db import get_db
 from app.backend.common.storage import s3
-from app.backend.worker import anchors, body_measure, processing
+from app.backend.worker import anchors, body_measure, pose, processing
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
 log = logging.getLogger("worker")
@@ -167,9 +167,21 @@ def measure_body(job_id: str) -> None:
     if not job or job.get("status") != "queued":
         return
     try:
-        load = lambda key: processing.person_alpha(Image.open(io.BytesIO(s3.get_bytes(key))))
-        side = load(job["side_key"]) if job.get("side_key") else None
-        result = body_measure.measure(load(job["front_key"]), job["height_cm"], side)
+        def load(key):
+            image = Image.open(io.BytesIO(s3.get_bytes(key))).convert("RGB")
+            image.thumbnail((1600, 1600))  # the matte's size: joints and matte share pixels
+            return image, processing.person_alpha(image)
+
+        side = load(job["side_key"])[1] if job.get("side_key") else None
+        image, front = load(job["front_key"])
+        joints = None
+        ys, xs = np.nonzero(front > 128)
+        if len(xs):
+            try:
+                joints = pose.joints(image, (xs.min(), ys.min(), xs.max(), ys.max()))
+            except Exception:  # no pose model: everything but the arms still works
+                log.exception("measure %s: pose failed", job_id)
+        result = body_measure.measure(front, job["height_cm"], side, joints)
         result.pop("rows")
         _measure_jobs().update_one({"_id": job_id}, {"$set": {"status": "done", "result": result}})
         log.info("measure %s: %s", job_id, result)

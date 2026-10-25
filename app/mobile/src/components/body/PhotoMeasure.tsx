@@ -14,8 +14,8 @@ import { BodyCanvas } from "./BodyCanvas";
 type Photo = { uri: string; width?: number };
 
 // Plan 16a step 2, inside "My body": consent, a pose guide, a front (+ side)
-// photo -> the worker's measurements (chest, waist, hips, neck, thigh, calf,
-// shoulder width, inseam), handed to the form to confirm.
+// photo -> the worker's measurements (every form field but underbust and
+// belly), handed to the form to confirm.
 export const PhotoMeasure: React.FC<{
   gender: "male" | "female";
   heightCm?: number;
