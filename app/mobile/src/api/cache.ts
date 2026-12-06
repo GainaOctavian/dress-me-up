@@ -24,7 +24,7 @@ export async function cached<T>(
     }
   }
   const value = await fetcher();
-  void AsyncStorage.setItem(key, JSON.stringify(value));
+  await AsyncStorage.setItem(key, JSON.stringify(value));
   return value;
 }
 
@@ -37,8 +37,8 @@ export async function readCache<T>(key: string): Promise<T | null> {
   }
 }
 
-export function writeCache(key: string, value: unknown) {
-  void AsyncStorage.setItem(key, JSON.stringify(value));
+export async function writeCache(key: string, value: unknown): Promise<void> {
+  await AsyncStorage.setItem(key, JSON.stringify(value));
 }
 
 export function dropCache(key: string) {

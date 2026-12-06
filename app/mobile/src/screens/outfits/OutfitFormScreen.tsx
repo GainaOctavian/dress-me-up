@@ -17,7 +17,7 @@ import { useTheme } from "../../hooks/useTheme";
 import { createWardrobeStyles } from "../../styles/wardrobe";
 import { createItemStyles } from "../../styles/item";
 import { createOutfitStyles } from "../../styles/outfit";
-import { createOutfit, getMyOutfits, getOutfit, updateOutfit } from "../../api/outfits";
+import { createOutfit, getOutfit, updateOutfit } from "../../api/outfits";
 import { getAllRelatedWardrobes } from "../../api/wardrobes";
 import { getMyItems, getWardrobeItems } from "../../api/items";
 import { getDefaultBodyId, myBody, useBodies } from "../../api/bodies";
@@ -45,6 +45,7 @@ export const OutfitFormScreen: React.FC<Props> = ({ route, navigation }) => {
   const outfitStyles = useMemo(() => createOutfitStyles(colors), [colors]);
 
   const [existing, setExisting] = useState<Outfit | null>(null);
+  const [loadingOutfit, setLoadingOutfit] = useState(!!outfitId);
   const [editableWardrobes, setEditableWardrobes] = useState<Wardrobe[]>([]);
   const [wardrobeId, setWardrobeId] = useState<string | null>(preselected ?? null);
   const [name, setName] = useState("");
@@ -54,26 +55,48 @@ export const OutfitFormScreen: React.FC<Props> = ({ route, navigation }) => {
   const [bodyId, setBodyId] = useState<string | null>(null);
   const [poseId, setPoseId] = useState("neutral");
   const [selectedId, setSelectedId] = useState<string | null>(null);
-  const { bodies } = useBodies();
-  const poseIds = Object.keys(bodies?.find((b) => b.id === bodyId)?.poses ?? {});
+  const { bodies } = useBodies({ refreshOnMount: true });
+  const poseIds = useMemo(
+    () => Object.keys(bodies?.find((b) => b.id === bodyId)?.poses ?? {}),
+    [bodies, bodyId]
+  );
   const [dragging, setDragging] = useState(false); // canvas drag locks the scroll
   const meta = useLayering();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  // load the outfit being edited + wardrobes I can create outfits in
+  const chooseBody = (nextBodyId: string | null) => {
+    setBodyId(nextBodyId);
+    if (!nextBodyId) return;
+    const nextPoses = Object.keys(bodies?.find((b) => b.id === nextBodyId)?.poses ?? {});
+    if (nextPoses.length > 0 && !nextPoses.includes(poseId)) {
+      setPoseId(nextPoses.includes("neutral") ? "neutral" : nextPoses[0]);
+    }
+  };
+
+  // keep poseId valid once bodies load or if the selected body's poses differ
+  useEffect(() => {
+    if (!bodyId || poseIds.length === 0) return;
+    if (!poseIds.includes(poseId)) {
+      setPoseId(poseIds.includes("neutral") ? "neutral" : poseIds[0]);
+    }
+  }, [bodyId, poseIds, poseId]);
+
+  // load the outfit being edited + wardrobes I can create outfits in (in parallel)
   useEffect(() => {
     if (!token) return;
+    let cancelled = false;
     (async () => {
       try {
-        // fresh, not cached: wardrobes/roles may have changed on other devices
-        const ws = await getAllRelatedWardrobes(token, { forceRefresh: true });
+        const [ws, o] = await Promise.all([
+          getAllRelatedWardrobes(token, { forceRefresh: true }),
+          outfitId ? getOutfit(token, outfitId) : Promise.resolve(null),
+        ]);
+        if (cancelled) return;
         setEditableWardrobes(
           ws.filter((w) => ["owner", "editor"].includes(w.roles[user?.id ?? ""]))
         );
-        if (outfitId) {
-          const cachedOutfit = (await getMyOutfits(token)).find((o) => o._id === outfitId);
-          const o = cachedOutfit ?? (await getOutfit(token, outfitId));
+        if (o) {
           setExisting(o);
           setName(o.name);
           setWardrobeId(o.wardrobe_id ?? null);
@@ -81,12 +104,18 @@ export const OutfitFormScreen: React.FC<Props> = ({ route, navigation }) => {
           setBodyId(o.body_id ?? null);
           setPoseId(o.pose_id ?? "neutral");
         } else {
-          setBodyId(await getDefaultBodyId());
+          const defBody = await getDefaultBodyId();
+          if (!cancelled) setBodyId(defBody);
         }
       } catch (e) {
-        setError(errorMessage(e, "Could not load the outfit."));
+        if (!cancelled) setError(errorMessage(e, "Could not load the outfit."));
+      } finally {
+        if (!cancelled) setLoadingOutfit(false);
       }
     })();
+    return () => {
+      cancelled = true;
+    };
   }, [token, outfitId, user?.id]);
 
   // items you can pick: the wardrobe's items, or your own for personal outfits
@@ -148,7 +177,7 @@ export const OutfitFormScreen: React.FC<Props> = ({ route, navigation }) => {
     setBusy(true);
     setError(null);
     try {
-      const body = bodyId ? { body_id: bodyId, pose_id: poseId } : {};
+      const body = bodyId ? { body_id: bodyId, pose_id: poseId } : { body_id: null, pose_id: null };
       if (existing) {
         await updateOutfit(token, existing._id, { name: name.trim(), items: selected, ...body });
         navigation.goBack();
@@ -157,7 +186,7 @@ export const OutfitFormScreen: React.FC<Props> = ({ route, navigation }) => {
           name: name.trim(),
           wardrobe_id: wardrobeId,
           items: selected,
-          ...body,
+          ...(bodyId ? { body_id: bodyId, pose_id: poseId } : {}),
         });
         navigation.replace("OutfitDetail", { outfitId: created._id });
       }
@@ -167,6 +196,16 @@ export const OutfitFormScreen: React.FC<Props> = ({ route, navigation }) => {
       setBusy(false);
     }
   };
+
+  if (loadingOutfit) {
+    return (
+      <SafeAreaView style={styles.safeArea} edges={["bottom", "left", "right"]}>
+        <View style={styles.loaderContainer}>
+          <ActivityIndicator size="large" color={colors.primarySoft} />
+        </View>
+      </SafeAreaView>
+    );
+  }
 
   return (
     <SafeAreaView style={styles.safeArea} edges={["bottom", "left", "right"]}>
@@ -208,12 +247,12 @@ export const OutfitFormScreen: React.FC<Props> = ({ route, navigation }) => {
           <Text style={styles.metaLabel}>Mannequin</Text>
           <View style={itemStyles.chipWrap}>
             {existing && !existing.body_id ? (
-              <Chip label="Free canvas" selected={bodyId === null} onPress={() => setBodyId(null)} />
+              <Chip label="Free canvas" selected={bodyId === null} onPress={() => chooseBody(null)} />
             ) : null}
-            <Chip label="Male" selected={bodyId === "mannequin_male"} onPress={() => setBodyId("mannequin_male")} />
-            <Chip label="Female" selected={bodyId === "mannequin_female"} onPress={() => setBodyId("mannequin_female")} />
+            <Chip label="Male" selected={bodyId === "mannequin_male"} onPress={() => chooseBody("mannequin_male")} />
+            <Chip label="Female" selected={bodyId === "mannequin_female"} onPress={() => chooseBody("mannequin_female")} />
             {myBody(bodies)?.status === "ready" ? (
-              <Chip label="Me" selected={bodyId === myBody(bodies)!.id} onPress={() => setBodyId(myBody(bodies)!.id)} />
+              <Chip label="Me" selected={bodyId === myBody(bodies)!.id} onPress={() => chooseBody(myBody(bodies)!.id)} />
             ) : null}
           </View>
           {bodyId && poseIds.length > 1 ? (
@@ -284,7 +323,17 @@ export const OutfitFormScreen: React.FC<Props> = ({ route, navigation }) => {
             <View style={outfitStyles.pickGrid}>
               {pickable.map((p) => {
                 const isSelected = selected.some((oi) => oi.item_id === p.id);
-                return (
+                if (loadingOutfit) {
+    return (
+      <SafeAreaView style={styles.safeArea} edges={["bottom", "left", "right"]}>
+        <View style={styles.loaderContainer}>
+          <ActivityIndicator size="large" color={colors.primarySoft} />
+        </View>
+      </SafeAreaView>
+    );
+  }
+
+  return (
                   <TouchableOpacity
                     key={p.id}
                     onPress={() => toggle(p)}

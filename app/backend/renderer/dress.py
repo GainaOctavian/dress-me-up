@@ -57,6 +57,9 @@ class Garment:
     image: Optional[np.ndarray] = None
     fit: Optional[dict] = None
     color: Tuple[float, float, float] = (0.5, 0.5, 0.5)  # sRGB 0..1
+    tags: Tuple[str, ...] = ()
+    tucked: bool = False
+    into_shoes: bool = False
 
 
 @lru_cache(maxsize=1)

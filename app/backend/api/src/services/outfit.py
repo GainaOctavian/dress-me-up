@@ -266,16 +266,21 @@ def update_outfit(
         raise _forbidden("Only the outfit's owner can share it")
     if request.items is not None:
         _validate_items(db, user_id, outfit.wardrobe_id, request.items)
-    if request.body_id or request.pose_id:
+    clearing_body = "body_id" in request.model_fields_set and request.body_id is None
+    if not clearing_body and (request.body_id or request.pose_id):
         _check_body(db, user_id, request.body_id or outfit.body_id,
                     request.pose_id or outfit.pose_id)
     update_data = request.model_dump(exclude_unset=True, exclude_none=True)
+    if clearing_body:
+        update_data["body_id"] = None
+        update_data["pose_id"] = None
+        update_data["render"] = None
     if update_data:
         _db(
             f"Error updating outfit {outfit_id}",
             outfits_repo.update_outfit_by_id, db, outfit_id, update_data
         )
-    if update_data.keys() & {"items", "body_id", "pose_id"}:  # not for a rename or (un)share
+    if not clearing_body and (update_data.keys() & {"items", "body_id", "pose_id"}):  # not for a rename or (un)share
         _queue_render(db, _get_outfit(db, outfit_id))
     return _get_outfit(db, outfit_id)
 

@@ -11,7 +11,7 @@ const MINE_KEY = cacheKey("outfits:mine");
 
 async function patchList(patch: (list: Outfit[]) => Outfit[]) {
   const list = await readCache<Outfit[]>(MINE_KEY);
-  if (list) writeCache(MINE_KEY, patch(list));
+  if (list) await writeCache(MINE_KEY, patch(list));
 }
 
 // My outfits + every outfit of wardrobes I'm in, newest first.

@@ -6,23 +6,45 @@ import { Body, MeasureJob, SaveMyBody } from "../types/body";
 import { appendFile, shrink } from "./images";
 import { useAuth } from "../hooks/useAuth";
 
+const bodyListeners = new Set<(bodies: Body[]) => void>();
+
 // Pose images are immutable; URLs are presigned for 24h, so the list is
 // cached and refetched with forceRefresh when an image fails to load.
-export const getBodies = (token: string, options?: { forceRefresh?: boolean }) =>
-  cached(
+export const getBodies = async (token: string, options?: { forceRefresh?: boolean }) => {
+  const list = await cached(
     cacheKey("bodies"),
     async () => (await apiClient.getWithAuth<{ bodies: Body[] }>("/bodies/", token)).bodies,
     options?.forceRefresh
   );
+  if (options?.forceRefresh) {
+    bodyListeners.forEach((fn) => fn(list));
+  }
+  return list;
+};
 
 // Bodies for canvases; `refresh()` refetches (expired or re-seeded image)
-export function useBodies(): { bodies: Body[] | null; refresh: () => void } {
+export function useBodies(options?: { refreshOnMount?: boolean }): {
+  bodies: Body[] | null;
+  refresh: () => void;
+} {
   const { token } = useAuth();
   const [bodies, setBodies] = useState<Body[] | null>(null);
+  const refreshOnMount = !!options?.refreshOnMount;
   const load = (forceRefresh = false) => {
     if (token) getBodies(token, { forceRefresh }).then(setBodies).catch((e) => console.log("bodies", e));
   };
-  useEffect(() => load(), [token]);
+  useEffect(() => {
+    bodyListeners.add(setBodies);
+    return () => {
+      bodyListeners.delete(setBodies);
+    };
+  }, []);
+  useEffect(() => {
+    if (!token) return;
+    // Show cached bodies immediately, then optionally refresh fresh URLs & user body status
+    load(false);
+    if (refreshOnMount) load(true);
+  }, [token, refreshOnMount]);
   return { bodies, refresh: () => load(true) };
 }
 

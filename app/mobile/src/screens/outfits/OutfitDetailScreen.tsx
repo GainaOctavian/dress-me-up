@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
+  RefreshControl,
   ScrollView,
   Text,
   TouchableOpacity,
@@ -33,6 +34,7 @@ export const OutfitDetailScreen: React.FC<Props> = ({ route, navigation }) => {
 
   const [outfit, setOutfit] = useState<Outfit | null>(null);
   const [wardrobe, setWardrobe] = useState<Wardrobe | null>(null);
+  const [refreshing, setRefreshing] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -40,17 +42,25 @@ export const OutfitDetailScreen: React.FC<Props> = ({ route, navigation }) => {
     async (forceRefresh = false) => {
       if (!token) return;
       try {
-        const cachedOutfit = forceRefresh
-          ? undefined
-          : (await getMyOutfits(token)).find((o) => o._id === outfitId);
-        const o = cachedOutfit ?? (await getOutfit(token, outfitId));
+        setError(null);
+        // Show cached outfit immediately for instant transition, then always
+        // fetch fresh from server so mannequin/pose edits & queued renders land immediately.
+        if (!forceRefresh) {
+          const cachedOutfit = (await getMyOutfits(token)).find((o) => o._id === outfitId);
+          if (cachedOutfit) setOutfit((prev) => prev ?? cachedOutfit);
+        }
+        const o = await getOutfit(token, outfitId);
         setOutfit(o);
         if (o.wardrobe_id) {
           const ws = await getAllRelatedWardrobes(token);
           setWardrobe(ws.find((w) => w._id === o.wardrobe_id) ?? null);
+        } else {
+          setWardrobe(null);
         }
       } catch (e) {
         setError(errorMessage(e, "Could not load the outfit."));
+      } finally {
+        setRefreshing(false);
       }
     },
     [token, outfitId]
@@ -134,7 +144,19 @@ export const OutfitDetailScreen: React.FC<Props> = ({ route, navigation }) => {
 
   return (
     <SafeAreaView style={styles.safeArea} edges={["bottom", "left", "right"]}>
-      <ScrollView contentContainerStyle={styles.scrollContent}>
+      <ScrollView
+        contentContainerStyle={styles.scrollContent}
+        refreshControl={
+          <RefreshControl
+            refreshing={refreshing}
+            onRefresh={() => {
+              setRefreshing(true);
+              void load(true);
+            }}
+            tintColor={colors.primarySoft}
+          />
+        }
+      >
         <View style={styles.header}>
           <Text style={styles.title}>{outfit.name}</Text>
           <Text style={styles.subtitle}>

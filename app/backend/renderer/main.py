@@ -45,13 +45,23 @@ def garments(db, outfit: models.Outfit):
         asset = assets.get(item.get("image_asset_id")) or {}
         key = asset.get("plain_s3_key")
         image = np.asarray(Image.open(io.BytesIO(s3.get_bytes(key))).convert("RGBA")) if key else None
+        meta = asset.get("metadata") or {}
+        tags = tuple(item.get("tags") or meta.get("tags") or ())
+        tucked = False
+        if sub and sub.slot == layering.Slot.TORSO and sub.role in (
+            layering.Role.BASE, layering.Role.MID, layering.Role.INSULATION
+        ):
+            tucked = sub.tucked if oi.tucked is None else bool(oi.tucked)
         out.append(dress.Garment(
             subcategory=p.subcategory,
             slot=sub.slot.value if sub else None,
             role=sub.role.value if sub else None,
             band=layering.z_of(p),
             image=image,
-            fit=(asset.get("metadata") or {}).get("fit"),
+            fit=meta.get("fit"),
+            tags=tags,
+            tucked=tucked,
+            into_shoes=bool(oi.into_shoes),
         ))
     return out
 
