@@ -1,13 +1,21 @@
 import logging
+import os
 from contextlib import asynccontextmanager
 
 import uvicorn
 from fastapi import FastAPI
+from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import RedirectResponse
 from app.backend.api.src.routes import auth
 from app.backend.api.src.routes import user
 from app.backend.api.src.routes import wardrobe
 from app.backend.api.src.routes import item
+from app.backend.api.src.routes import image
+from app.backend.api.src.routes import outfit
+from app.backend.api.src.routes import meta
+from app.backend.api.src.routes import body
+from app.backend.api.src.routes import friend
+from app.backend.api.src.routes import feed
 from app.backend.common.db import models
 from app.backend.common.db.db import get_db
 
@@ -19,6 +27,15 @@ INDEXES = [
     # wardrobes are looked up by roles.<user_id>; keys are dynamic
     (models.Wardrobe.COLLECTION_NAME, "roles.$**", {}),
     (models.User.COLLECTION_NAME, "email", {"unique": True}),
+    (models.Outfit.COLLECTION_NAME, "owner_id", {}),
+    (models.Outfit.COLLECTION_NAME, "wardrobe_id", {}),
+    (models.Outfit.COLLECTION_NAME, "items.item_id", {}),
+    (models.Body.COLLECTION_NAME, "owner_id", {}),
+    (models.Outfit.COLLECTION_NAME, "body_id", {}),  # a deleted user body's outfits
+    (models.BodyMeasureJob.COLLECTION_NAME, "created_at", {"expireAfterSeconds": 86400}),
+    (models.Outfit.COLLECTION_NAME, [("owner_id", 1), ("shared", 1), ("created_at", -1)], {}),  # feed
+    (models.FriendRequest.COLLECTION_NAME, "to_user_id", {}),
+    (models.FriendRequest.COLLECTION_NAME, "from_user_id", {}),
 ]
 
 
@@ -41,10 +58,27 @@ app = FastAPI(
 )
 
 
+# Browser clients (Expo web during development). Native apps don't need CORS.
+# e.g. CORS_ORIGINS=http://localhost:8090 in app/infra/compose/.env
+if os.getenv("CORS_ORIGINS"):
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=[o.strip() for o in os.environ["CORS_ORIGINS"].split(",")],
+        allow_methods=["*"],
+        allow_headers=["*"],
+    )
+
+
 app.include_router(user.router)
 app.include_router(auth.router)
 app.include_router(wardrobe.router)
 app.include_router(item.router)
+app.include_router(image.router)
+app.include_router(outfit.router)
+app.include_router(meta.router)
+app.include_router(body.router)
+app.include_router(friend.router)
+app.include_router(feed.router)
 
 
 @app.get("/", include_in_schema=False)

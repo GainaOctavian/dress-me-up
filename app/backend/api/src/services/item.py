@@ -4,13 +4,17 @@ from starlette import status
 from fastapi.exceptions import HTTPException
 from pymongo.synchronous.database import Database
 
+from app.backend.common import layering
 from app.backend.common.db import models
 from app.backend.api.src.dto.input import item as dto_in
 from app.backend.api.src.repositories import (
     item as items_repo,
     wardrobe as wardrobes_repo,
+    outfit as outfits_repo,
 )
 from app.backend.api.src.services import wardrobe as wardrobe_service
+from app.backend.api.src.services import image as image_service
+from app.backend.api.src.dto.output import item as dto_out
 from app.backend.api.src.services.wardrobe import EDITORS
 
 
@@ -44,6 +48,24 @@ def _require_item_owner(item: models.Item, user_id: str) -> None:
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Only the item's owner can do this"
         )
+
+
+def to_out(db: Database, items: List[models.Item]) -> List[dto_out.ItemOut]:
+    """Attach presigned image URLs (one asset lookup for the whole list)"""
+    asset_ids = [i.image_asset_id for i in items if i.image_asset_id]
+    infos = image_service.image_infos(db, asset_ids)
+    none = {"url": None, "plain_url": None, "status": None, "size": None, "fit": None}
+    return [
+        dto_out.ItemOut(
+            **i.model_dump(),
+            image_url=infos.get(i.image_asset_id, none)["url"],
+            image_status=infos.get(i.image_asset_id, none)["status"],
+            image_size=infos.get(i.image_asset_id, none)["size"],
+            fit=infos.get(i.image_asset_id, none)["fit"],
+            plain_url=infos.get(i.image_asset_id, none)["plain_url"],
+        )
+        for i in items
+    ]
 
 
 def get_item(db: Database, item_id: str, user_id: str) -> models.Item:
@@ -84,6 +106,22 @@ def get_wardrobe_items(
     return [models.Item(**item) for item in data]
 
 
+def _consistent_categories(subcategory, categories: list) -> list:
+    """A subcategory belongs to one category: fill it in when the item has
+    none, reject a contradiction (e.g. "blazer" on a "bottom")."""
+    if not subcategory:
+        return categories
+    category = layering.SUBCATEGORIES[subcategory].category
+    if not categories:
+        return [category]
+    if category not in categories:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Type '{subcategory}' belongs to category '{category}'"
+        )
+    return categories
+
+
 def create_item(
         db: Database,
         user_id: str,
@@ -96,11 +134,11 @@ def create_item(
             wardrobe_service.get_wardrobe_by_id(db, wardrobe_id),
             user_id, EDITORS, "add items"
         )
-    item = models.Item(
-        **request.model_dump(exclude={"wardrobe_ids"}),
-        owner_id=user_id,
-        wardrobe_ids=wardrobe_ids,
-    )
+    if request.image_asset_id:
+        image_service.claim_uploaded_asset(db, request.image_asset_id, user_id)
+    data = request.model_dump(exclude={"wardrobe_ids"})
+    data["categories"] = _consistent_categories(request.subcategory, data["categories"])
+    item = models.Item(**data, owner_id=user_id, wardrobe_ids=wardrobe_ids)
     _db("Error creating item", items_repo.insert_item, db, item)
     return item
 
@@ -111,14 +149,28 @@ def update_item(
         user_id: str,
         request: dto_in.UpdateItem
 ) -> models.Item:
-    """Update an item (owner only)"""
-    _require_item_owner(_get_item(db, item_id), user_id)
+    """Update an item (owner only). A new image_asset_id replaces the old
+    image, which is then deleted."""
+    item = _get_item(db, item_id)
+    _require_item_owner(item, user_id)
     update_data = request.model_dump(exclude_unset=True, exclude_none=True)
+    if "subcategory" in update_data or "categories" in update_data:
+        cats = _consistent_categories(
+            update_data.get("subcategory", item.subcategory),
+            update_data.get("categories", item.categories or []),
+        )
+        if cats != (item.categories or []) or "categories" in update_data:
+            update_data["categories"] = cats
+    new_image = update_data.get("image_asset_id")
+    if new_image and new_image != item.image_asset_id:
+        image_service.claim_uploaded_asset(db, new_image, user_id)
     if update_data:
         _db(
             f"Error updating item with id {item_id}",
             items_repo.update_item_by_id, db, item_id, update_data
         )
+    if new_image and new_image != item.image_asset_id:
+        image_service.delete_asset(db, item.image_asset_id)
     return _get_item(db, item_id)
 
 
@@ -159,13 +211,21 @@ def remove_item_from_wardrobe(
         f"Error removing item {item_id} from wardrobe {wardrobe_id}",
         items_repo.remove_item_from_wardrobe, db, item_id, wardrobe_id
     )
+    # that wardrobe's outfits can't use it anymore
+    _db(
+        "Error updating outfits",
+        outfits_repo.pull_item_from_outfits, db, item_id, wardrobe_id
+    )
     return _get_item(db, item_id)
 
 
 def delete_item(db: Database, item_id: str, user_id: str) -> None:
-    """Delete an item (owner only)"""
-    _require_item_owner(_get_item(db, item_id), user_id)
+    """Delete an item (owner only), and its image"""
+    item = _get_item(db, item_id)
+    _require_item_owner(item, user_id)
     _db(
         f"Error deleting item with id {item_id}",
         items_repo.delete_item_by_id, db, item_id
     )
+    _db("Error updating outfits", outfits_repo.pull_item_from_outfits, db, item_id)
+    image_service.delete_asset(db, item.image_asset_id)

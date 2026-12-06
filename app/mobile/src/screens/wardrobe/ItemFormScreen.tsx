@@ -1,5 +1,7 @@
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
+  ActivityIndicator,
+  Platform,
   ScrollView,
   Text,
   TextInput,
@@ -8,6 +10,8 @@ import {
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { NativeStackScreenProps } from "@react-navigation/native-stack";
+import { Image } from "expo-image";
+import * as ImagePicker from "expo-image-picker";
 
 import { useAuth } from "../../hooks/useAuth";
 import { useTheme } from "../../hooks/useTheme";
@@ -20,6 +24,8 @@ import {
   updateItem,
 } from "../../api/items";
 import { errorMessage } from "../../api/client";
+import { uploadImage, waitForProcessing } from "../../api/images";
+import { subcategoryLabel, useLayering } from "../../api/meta";
 import { ITEM_CATEGORIES, ItemCategory } from "../../types/item";
 import { Chip } from "../../components/ui/Chip";
 import { confirmDestructive } from "../../utils/confirm";
@@ -47,15 +53,111 @@ export const ItemFormScreen: React.FC<Props> = ({ route, navigation }) => {
   const [categories, setCategories] = useState<ItemCategory[]>(
     item?.categories ?? []
   );
+  // precise type (plan 11): options depend on the chosen categories
+  const layering = useLayering();
+  const [subcategory, setSubcategory] = useState<string | null>(item?.subcategory ?? null);
+  const categoriesRef = useRef(categories);
+  categoriesRef.current = categories;
   const [tags, setTags] = useState(item?.tags.join(", ") ?? "");
   const [itemColors, setItemColors] = useState(item?.colors.join(", ") ?? "");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const toggleCategory = (c: ItemCategory) =>
-    setCategories((prev) =>
-      prev.includes(c) ? prev.filter((x) => x !== c) : [...prev, c]
-    );
+  // photo: preview (local file or current image_url) + id of a new upload
+  const [photoUri, setPhotoUri] = useState<string | null>(item?.image_url ?? null);
+  const [newImageId, setNewImageId] = useState<string | null>(null);
+  const [uploading, setUploading] = useState(false);
+  // worker: background removal + suggested category/tags/colors
+  const [analyzing, setAnalyzing] = useState(false);
+  const latestUpload = useRef<string | null>(null);
+  const mounted = useRef(true);
+  useEffect(() => () => { mounted.current = false; }, []);
+
+  // Swap in the cutout and fill only what the user left empty.
+  // Saving early is fine: the worker also fills the saved item.
+  const applySuggestions = async (imageAssetId: string) => {
+    if (!token) return;
+    setAnalyzing(true);
+    try {
+      const s = await waitForProcessing(token, imageAssetId);
+      if (!mounted.current || latestUpload.current !== imageAssetId) return;
+      if (s.status !== "processed") return; // keep the original photo
+      setPhotoUri(s.image_url);
+      if (s.category) setCategories((prev) => (prev.length ? prev : [s.category!]));
+      // suggested type only if it agrees with the categories in the form
+      const cats = categoriesRef.current.length ? categoriesRef.current : [s.category];
+      if (s.subcategory && s.category && cats.includes(s.category)) {
+        setSubcategory((prev) => prev ?? s.subcategory);
+      }
+      setTags((prev) => (prev.trim() ? prev : s.tags.join(", ")));
+      setItemColors((prev) => (prev.trim() ? prev : s.colors.join(", ")));
+    } catch (e) {
+      console.log("Image analysis status failed", e);
+    } finally {
+      if (mounted.current && latestUpload.current === imageAssetId) setAnalyzing(false);
+    }
+  };
+
+  // Pick → upload right away, so Save only sends the image_asset_id.
+  const pickPhoto = async (source: "library" | "camera") => {
+    if (!token) return;
+    const perm =
+      source === "camera"
+        ? await ImagePicker.requestCameraPermissionsAsync()
+        : await ImagePicker.requestMediaLibraryPermissionsAsync();
+    if (!perm.granted) {
+      setError(
+        source === "camera"
+          ? "Camera access is needed to take a photo. Enable it in Settings."
+          : "Photo access is needed to choose a photo. Enable it in Settings."
+      );
+      return;
+    }
+    const options: ImagePicker.ImagePickerOptions = {
+      mediaTypes: ["images"],
+      allowsEditing: true,
+      aspect: [1, 1],
+      quality: 1,
+    };
+    const result =
+      source === "camera"
+        ? await ImagePicker.launchCameraAsync(options)
+        : await ImagePicker.launchImageLibraryAsync(options);
+    if (result.canceled) return;
+
+    const asset = result.assets[0];
+    const previous = photoUri;
+    setPhotoUri(asset.uri);
+    setUploading(true);
+    setError(null);
+    try {
+      const id = await uploadImage(token, asset.uri, asset.width);
+      latestUpload.current = id;
+      setNewImageId(id);
+      void applySuggestions(id);
+    } catch (e) {
+      console.log("Photo upload failed", e);
+      setError(errorMessage(e, "Could not upload the photo. Please try again."));
+      setPhotoUri(previous);
+      setNewImageId(null);
+    } finally {
+      setUploading(false);
+    }
+  };
+
+  const toggleCategory = (c: ItemCategory) => {
+    const next = categories.includes(c)
+      ? categories.filter((x) => x !== c)
+      : [...categories, c];
+    setCategories(next);
+    // drop a type that no longer matches any chosen category
+    const subCat = subcategory && layering?.subcategories[subcategory]?.category;
+    if (subCat && !next.includes(subCat)) setSubcategory(null);
+  };
+
+  const typeOptions = Object.entries(layering?.subcategories ?? {}).filter(
+    ([, info]) => categories.includes(info.category)
+  );
 
   // Runs an API call, then goes back to the wardrobe on success.
   const run = async (
@@ -78,8 +180,10 @@ export const ItemFormScreen: React.FC<Props> = ({ route, navigation }) => {
     const payload = {
       name: name.trim(),
       categories,
+      ...(subcategory ? { subcategory } : {}),
       tags: parseList(tags),
       colors: parseList(itemColors),
+      ...(newImageId ? { image_asset_id: newImageId } : {}),
     };
     void run(
       (t) =>
@@ -111,7 +215,7 @@ export const ItemFormScreen: React.FC<Props> = ({ route, navigation }) => {
     }
   };
 
-  const canSave = !busy && name.trim().length > 0;
+  const canSave = !busy && !uploading && name.trim().length > 0;
 
   return (
     <SafeAreaView style={styles.safeArea} edges={["bottom", "left", "right"]}>
@@ -128,6 +232,64 @@ export const ItemFormScreen: React.FC<Props> = ({ route, navigation }) => {
         {error ? <Text style={styles.errorText}>{error}</Text> : null}
 
         <View style={[styles.sectionCard, styles.form]}>
+          <View style={itemStyles.photo}>
+            {photoUri ? (
+              <Image
+                source={{ uri: photoUri }}
+                style={{ width: "100%", height: "100%" }}
+                contentFit="contain"
+                accessibilityLabel="Item photo"
+              />
+            ) : (
+              <Text style={itemStyles.empty}>
+                {editable ? "No photo yet" : "No photo"}
+              </Text>
+            )}
+            {uploading && (
+              <View style={itemStyles.uploadOverlay}>
+                <ActivityIndicator color={colors.buttonTextOnPrimary} />
+              </View>
+            )}
+          </View>
+
+          {analyzing && (
+            <Text style={itemStyles.hint}>
+              Removing the background and detecting colors and tags…
+            </Text>
+          )}
+
+          {editable && !analyzing && (
+            // the 3D render takes the colour, pattern and prints from this photo
+            <Text style={itemStyles.hint}>
+              Best photo: tops on a hanger against a plain wall, front to the camera, smoothed
+              out and whole in the frame. Trousers and skirts laid flat.
+            </Text>
+          )}
+
+          {editable && (
+            <View style={styles.buttonRow}>
+              <TouchableOpacity
+                onPress={() => pickPhoto("library")}
+                disabled={uploading || busy}
+                style={[styles.secondaryButton, { flex: 1 }]}
+              >
+                <Text style={styles.secondaryButtonText}>
+                  {photoUri ? "Change photo" : "Choose photo"}
+                </Text>
+              </TouchableOpacity>
+              {/* no camera in the browser */}
+              {Platform.OS !== "web" && (
+                <TouchableOpacity
+                  onPress={() => pickPhoto("camera")}
+                  disabled={uploading || busy}
+                  style={[styles.secondaryButton, { flex: 1 }]}
+                >
+                  <Text style={styles.secondaryButtonText}>Take photo</Text>
+                </TouchableOpacity>
+              )}
+            </View>
+          )}
+
           <Text style={styles.metaLabel}>Name</Text>
           <TextInput
             value={name}
@@ -150,6 +312,26 @@ export const ItemFormScreen: React.FC<Props> = ({ route, navigation }) => {
               />
             ))}
           </View>
+
+          <Text style={styles.metaLabel}>Type</Text>
+          {!editable ? (
+            <Text style={styles.metaValue}>
+              {subcategory ? subcategoryLabel(layering, subcategory) : "—"}
+            </Text>
+          ) : categories.length === 0 ? (
+            <Text style={itemStyles.hint}>Pick a category to choose the exact type.</Text>
+          ) : (
+            <View style={itemStyles.chipWrap}>
+              {typeOptions.map(([key, info]) => (
+                <Chip
+                  key={key}
+                  label={info.label}
+                  selected={subcategory === key}
+                  onPress={() => setSubcategory(subcategory === key ? null : key)}
+                />
+              ))}
+            </View>
+          )}
 
           <Text style={styles.metaLabel}>Tags</Text>
           <TextInput
@@ -188,7 +370,7 @@ export const ItemFormScreen: React.FC<Props> = ({ route, navigation }) => {
               ]}
             >
               <Text style={styles.primaryButtonText}>
-                {busy ? "Saving…" : "Save"}
+                {uploading ? "Uploading photo…" : busy ? "Saving…" : "Save"}
               </Text>
             </TouchableOpacity>
             <TouchableOpacity

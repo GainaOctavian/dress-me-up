@@ -11,6 +11,7 @@ import {
   Switch,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
+import { useNavigation } from "@react-navigation/native";
 import { useAuth } from "../../hooks/useAuth";
 import {
   getCurrentUser,
@@ -20,8 +21,12 @@ import {
 import { User } from "../../types/user";
 import { useTheme } from "../../hooks/useTheme";
 import { createProfileStyles } from "../../styles/profile";
+import { MannequinSection } from "../../components/body/MannequinSection";
+import { MyBodySection } from "../../components/body/MyBodySection";
 
 export const ProfileScreen: React.FC = () => {
+  const navigation = useNavigation<any>();
+  const [bodiesVersion, setBodiesVersion] = useState(0); // my body changed: reload the picker
   const { token, logout, setUser: setAuthUser } = useAuth();
   const { colors, mode, toggleTheme } = useTheme();
 
@@ -238,6 +243,9 @@ export const ProfileScreen: React.FC = () => {
 
         {error ? <Text style={styles.error}>{error}</Text> : null}
 
+        <MyBodySection onChange={() => setBodiesVersion((v) => v + 1)} />
+        <MannequinSection version={bodiesVersion} />
+
         <View style={styles.card}>
           <View style={styles.cardHeader}>
             <Text style={styles.cardTitle}>Profile</Text>
@@ -348,12 +356,16 @@ export const ProfileScreen: React.FC = () => {
                 </Text>
               </View>
 
-              <View style={styles.row}>
+              <TouchableOpacity
+                style={styles.row}
+                onPress={() => navigation.navigate("Social", { screen: "Friends" })}
+                accessibilityRole="button"
+              >
                 <Text style={styles.label}>Friends</Text>
                 <Text style={styles.value}>
-                  {user?.friend_ids?.length ?? 0}
+                  {user?.friend_ids?.length ?? 0} ›
                 </Text>
-              </View>
+              </TouchableOpacity>
             </>
           )}
         </View>
