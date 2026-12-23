@@ -17,11 +17,11 @@ import numpy as np
 import pika
 from PIL import Image
 
-from app.backend.common import layering, queue
+from app.backend.common import layering, queue, renders
 from app.backend.common.db import models
 from app.backend.common.db.db import get_db
 from app.backend.common.storage import s3
-from app.backend.renderer import backfill, bodies, dress, outfit3d
+from app.backend.renderer import bodies, dress, outfit3d
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
 log = logging.getLogger("renderer")
@@ -132,7 +132,7 @@ def build_body(body_id: str) -> None:
         for k in (p.image_key, p.params_key):
             if k and k not in kept:
                 s3.delete(k)
-    n = backfill.queue_renders(db, {"body_id": body_id})
+    n = renders.queue_renders(db, {"body_id": body_id})
     log.info("body %s built in %.1fs (%s), %d outfit(s) re-rendering", body_id,
              time.monotonic() - started, spec["measurements_cm"], n)
 

@@ -7,8 +7,8 @@ import {
   ItemResponse,
 } from "../types/item";
 
-// The backend pulls removed/deleted items out of outfits, so cached
-// outfits would still show them: drop that cache when items go away.
+// Outfits carry a copy of their items (name, type, photo) and re-render when
+// one changes or goes away: drop the cached list, so it's fetched again.
 const OUTFITS_KEY = cacheKey("outfits:mine");
 
 const wardrobeItemsKey = (wardrobeId: string) =>
@@ -76,6 +76,7 @@ export async function updateItem(
   for (const wardrobeId of item.wardrobe_ids) {
     await patchWardrobeItems(wardrobeId, upsert(item));
   }
+  dropCache(OUTFITS_KEY);
   return item;
 }
 

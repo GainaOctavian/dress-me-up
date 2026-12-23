@@ -4,7 +4,7 @@ from starlette import status
 from fastapi.exceptions import HTTPException
 from pymongo.synchronous.database import Database
 
-from app.backend.common import queue
+from app.backend.common import renders
 from app.backend.common.db import models
 from app.backend.common.storage import s3
 from app.backend.api.src.dto.input import outfit as dto_in
@@ -119,30 +119,10 @@ def _check_body(db: Database, user_id: str, body_id, pose_id) -> None:
 
 
 def _queue_render(db: Database, outfit: models.Outfit) -> None:
-    """Dressed outfits: bump the render version and queue a 3D render
-    (plan 19). The previous image stays until the new one replaces it.
-    Never fails the request: if the job can't be queued the old render stays,
-    marked failed (`queued` would keep the app polling for nothing)."""
-    if not outfit.body_id:
-        return
-    render = outfit.render or models.OutfitRender()
-    version = render.version + 1
-    # the whole subdocument: `render` is null on new outfits ($set on
-    # render.status would fail there)
-    _db(
-        f"Error queueing render for outfit {outfit.id}",
-        outfits_repo.update_outfit_by_id, db, outfit.id,
-        {"render": render.model_copy(update={
-            "status": "queued", "version": version, "error": None, "attempts": 0}).model_dump()}
-    )
-    try:
-        queue.publish(queue.RENDER_QUEUE, {"outfit_id": outfit.id, "version": version})
-    except Exception:
-        _db(
-            f"Error updating render for outfit {outfit.id}",
-            outfits_repo.update_outfit_by_id, db, outfit.id,
-            {"render.status": "failed", "render.error": "The render queue is unavailable"}
-        )
+    """Dressed outfits: queue a 3D render (plan 19, common/renders.py).
+    A queue that's down never fails the request."""
+    if outfit.body_id:
+        _db(f"Error queueing render for outfit {outfit.id}", renders.queue_render, db, outfit.id)
 
 
 def _delete_render(outfit: models.Outfit) -> None:

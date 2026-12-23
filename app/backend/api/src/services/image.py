@@ -129,6 +129,11 @@ def claim_uploaded_asset(
     return asset
 
 
+def is_processed(db: Database, asset_id: str) -> bool:
+    data = _db("Error retrieving image asset", assets_repo.find_asset_by_id, db, asset_id)
+    return bool(data) and data.get("status") == models.ImageAssetStatus.PROCESSED
+
+
 def image_infos(db: Database, asset_ids: List[str]) -> Dict[str, dict]:
     """asset_id -> {url, plain_url, status, size, fit}: presigned GET
     (processed image when there is one), the glow-free cutout for the

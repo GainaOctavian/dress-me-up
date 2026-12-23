@@ -4,7 +4,7 @@ from starlette import status
 from fastapi.exceptions import HTTPException
 from pymongo.synchronous.database import Database
 
-from app.backend.common import layering
+from app.backend.common import layering, renders
 from app.backend.common.db import models
 from app.backend.api.src.dto.input import item as dto_in
 from app.backend.api.src.repositories import (
@@ -171,7 +171,20 @@ def update_item(
         )
     if new_image and new_image != item.image_asset_id:
         image_service.delete_asset(db, item.image_asset_id)
+    # outfits that show it: a new photo renders once it's cut out (the worker
+    # queues that, unless it already finished while the form was open); the
+    # type picks the 3D garment, the tags its material
+    if new_image and new_image != item.image_asset_id:
+        rerender = image_service.is_processed(db, new_image)
+    else:
+        rerender = any(k in update_data and update_data[k] != getattr(item, k) for k in ("subcategory", "tags"))
+    if rerender:
+        renders.rerender(db, _worn_in(db, item_id))
     return _get_item(db, item_id)
+
+
+def _worn_in(db: Database, item_id: str, wardrobe_id: str = None) -> List[str]:
+    return _db("Error retrieving outfits", renders.outfits_wearing, db, item_id, wardrobe_id)
 
 
 def add_item_to_wardrobe(
@@ -212,10 +225,12 @@ def remove_item_from_wardrobe(
         items_repo.remove_item_from_wardrobe, db, item_id, wardrobe_id
     )
     # that wardrobe's outfits can't use it anymore
+    worn_in = _worn_in(db, item_id, wardrobe_id)
     _db(
         "Error updating outfits",
         outfits_repo.pull_item_from_outfits, db, item_id, wardrobe_id
     )
+    renders.rerender(db, worn_in)
     return _get_item(db, item_id)
 
 
@@ -227,5 +242,7 @@ def delete_item(db: Database, item_id: str, user_id: str) -> None:
         f"Error deleting item with id {item_id}",
         items_repo.delete_item_by_id, db, item_id
     )
+    worn_in = _worn_in(db, item_id)
     _db("Error updating outfits", outfits_repo.pull_item_from_outfits, db, item_id)
+    renders.rerender(db, worn_in)
     image_service.delete_asset(db, item.image_asset_id)

@@ -16,7 +16,7 @@ import numpy as np
 import pika
 from PIL import Image
 
-from app.backend.common import queue
+from app.backend.common import queue, renders
 from app.backend.common.db import models
 from app.backend.common.db.db import get_db
 from app.backend.common.storage import s3
@@ -97,6 +97,11 @@ def handle(asset_id: str) -> None:
         "metadata.seconds": round(time.monotonic() - started, 2),
     }})
     merge_into_item(asset_id, result)
+    # outfits already wearing it (new photo on an old item, or an outfit made
+    # before the cutout was ready) were rendered without this photo
+    item = _items().find_one({"image_asset_id": asset_id}, {"_id": 1})
+    if item:
+        renders.rerender(get_db(), renders.outfits_wearing(get_db(), item["_id"]))
     log.info("asset %s processed in %.1fs: %s %s %s", asset_id,
              time.monotonic() - started, result["category"], result["colors"], result["tags"])
 
