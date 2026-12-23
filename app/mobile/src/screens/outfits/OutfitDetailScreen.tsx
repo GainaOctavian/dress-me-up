@@ -77,7 +77,9 @@ export const OutfitDetailScreen: React.FC<Props> = ({ route, navigation }) => {
   useEffect(() => {
     if (!token || outfit?.render?.status !== "queued") return;
     const timer = setTimeout(() => {
-      getOutfit(token, outfitId).then(setOutfit).catch(() => {});
+      getOutfit(token, outfitId)
+        .then(setOutfit)
+        .catch(() => setOutfit((prev) => prev && { ...prev })); // same data, new object: try again in 4 s
     }, 4000);
     return () => clearTimeout(timer);
   }, [token, outfitId, outfit]);

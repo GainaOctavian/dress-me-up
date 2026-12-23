@@ -45,7 +45,6 @@ export const OutfitFormScreen: React.FC<Props> = ({ route, navigation }) => {
   const outfitStyles = useMemo(() => createOutfitStyles(colors), [colors]);
 
   const [existing, setExisting] = useState<Outfit | null>(null);
-  const [loadingOutfit, setLoadingOutfit] = useState(!!outfitId);
   const [editableWardrobes, setEditableWardrobes] = useState<Wardrobe[]>([]);
   const [wardrobeId, setWardrobeId] = useState<string | null>(preselected ?? null);
   const [name, setName] = useState("");
@@ -109,8 +108,6 @@ export const OutfitFormScreen: React.FC<Props> = ({ route, navigation }) => {
         }
       } catch (e) {
         if (!cancelled) setError(errorMessage(e, "Could not load the outfit."));
-      } finally {
-        if (!cancelled) setLoadingOutfit(false);
       }
     })();
     return () => {
@@ -197,11 +194,17 @@ export const OutfitFormScreen: React.FC<Props> = ({ route, navigation }) => {
     }
   };
 
-  if (loadingOutfit) {
+  // no form until the outfit is here: after a failed load it would be an empty
+  // "New outfit", and saving it would create a second one
+  if (outfitId && !existing) {
     return (
       <SafeAreaView style={styles.safeArea} edges={["bottom", "left", "right"]}>
         <View style={styles.loaderContainer}>
-          <ActivityIndicator size="large" color={colors.primarySoft} />
+          {error ? (
+            <Text style={styles.errorText}>{error}</Text>
+          ) : (
+            <ActivityIndicator size="large" color={colors.primarySoft} />
+          )}
         </View>
       </SafeAreaView>
     );
@@ -323,17 +326,7 @@ export const OutfitFormScreen: React.FC<Props> = ({ route, navigation }) => {
             <View style={outfitStyles.pickGrid}>
               {pickable.map((p) => {
                 const isSelected = selected.some((oi) => oi.item_id === p.id);
-                if (loadingOutfit) {
-    return (
-      <SafeAreaView style={styles.safeArea} edges={["bottom", "left", "right"]}>
-        <View style={styles.loaderContainer}>
-          <ActivityIndicator size="large" color={colors.primarySoft} />
-        </View>
-      </SafeAreaView>
-    );
-  }
-
-  return (
+                return (
                   <TouchableOpacity
                     key={p.id}
                     onPress={() => toggle(p)}

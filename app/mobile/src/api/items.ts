@@ -21,7 +21,7 @@ async function patchWardrobeItems(
 ) {
   const key = wardrobeItemsKey(wardrobeId);
   const items = await readCache<Item[]>(key);
-  if (items) writeCache(key, patch(items));
+  if (items) await writeCache(key, patch(items));
 }
 
 const upsert = (item: Item) => (items: Item[]) =>

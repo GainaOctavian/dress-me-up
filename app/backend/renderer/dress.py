@@ -119,6 +119,13 @@ def _scene():
     return scene, cam_obj, world_w
 
 
+def free_scene() -> None:
+    """Drop the finished scene (meshes, baked textures): the renderer idles
+    between jobs and would hold on to it until the next one."""
+    import bpy
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+
+
 def _mesh(scene, name, verts, faces, uv=None, edges=None):
     import bpy
     mesh = bpy.data.meshes.new(name)

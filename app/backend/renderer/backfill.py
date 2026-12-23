@@ -17,7 +17,8 @@ def queue_renders(db, query: dict) -> int:
     n = 0
     for data in outfits.find(query):
         version = ((data.get("render") or {}).get("version") or 0) + 1
-        render = {**(data.get("render") or {}), "status": "queued", "version": version, "error": None}
+        render = {**(data.get("render") or {}), "status": "queued", "version": version, "error": None,
+                  "attempts": 0}
         outfits.update_one({"_id": data["_id"]}, {"$set": {"render": render}})
         queue.publish(queue.RENDER_QUEUE, {"outfit_id": data["_id"], "version": version})
         n += 1

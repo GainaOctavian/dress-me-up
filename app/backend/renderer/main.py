@@ -26,6 +26,8 @@ from app.backend.renderer import backfill, bodies, dress, outfit3d
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
 log = logging.getLogger("renderer")
 
+MAX_ATTEMPTS = 3  # starts of one render before giving up on it (see handle)
+
 
 def garments(db, outfit: models.Outfit):
     """The outfit's visible items as Garments, bottom layer first."""
@@ -142,6 +144,13 @@ def handle(outfit_id: str, version: int) -> None:
     if not data or not data.get("body_id") or (data.get("render") or {}).get("version") != version:
         log.info("outfit %s v%s: gone or superseded, skipping", outfit_id, version)
         return
+    # An exception acks the job (on_message). Only a dead process (bpy
+    # segfault, out of memory) gets it redelivered: without a limit, one bad
+    # outfit would crash the renderer forever and block the queue behind it.
+    attempts = (data["render"].get("attempts") or 0) + 1
+    if attempts > MAX_ATTEMPTS:
+        raise RuntimeError(f"the renderer stopped {MAX_ATTEMPTS} times while rendering this outfit")
+    outfits.update_one({"_id": outfit_id, "render.version": version}, {"$set": {"render.attempts": attempts}})
     outfit = models.Outfit(**data)
     started = time.monotonic()
     with tempfile.TemporaryDirectory() as tmp:
@@ -150,7 +159,9 @@ def handle(outfit_id: str, version: int) -> None:
                                garments(db, outfit), png, glb)
         buf = io.BytesIO()
         Image.open(png).save(buf, "WEBP", quality=90, method=6)
-        model = open(glb, "rb").read()
+        with open(glb, "rb") as f:
+            model = f.read()
+    dress.free_scene()
     webp = buf.getvalue()
     stem = f"renders/{outfit_id}/{outfit.pose_id or 'neutral'}-{hashlib.sha256(webp).hexdigest()[:10]}"
     key, model_key = f"{stem}.webp", f"{stem}.glb"

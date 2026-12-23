@@ -7,6 +7,13 @@ import { appendFile, shrink } from "./images";
 import { useAuth } from "../hooks/useAuth";
 
 const bodyListeners = new Set<(bodies: Body[]) => void>();
+let lastBodies = "";
+
+// What a canvas would draw differently. Not `image_url`: its signature changes
+// on every fetch, and polling a body build would make every mounted canvas
+// download its mannequin again every 5 s.
+const fingerprint = (bodies: Body[]) =>
+  JSON.stringify(bodies, (key, value) => (key === "image_url" ? undefined : value));
 
 // Pose images are immutable; URLs are presigned for 24h, so the list is
 // cached and refetched with forceRefresh when an image fails to load.
@@ -16,7 +23,9 @@ export const getBodies = async (token: string, options?: { forceRefresh?: boolea
     async () => (await apiClient.getWithAuth<{ bodies: Body[] }>("/bodies/", token)).bodies,
     options?.forceRefresh
   );
-  if (options?.forceRefresh) {
+  const print = fingerprint(list);
+  if (print !== lastBodies) {
+    lastBodies = print;
     bodyListeners.forEach((fn) => fn(list));
   }
   return list;

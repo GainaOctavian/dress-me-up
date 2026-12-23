@@ -6,11 +6,12 @@ deformed with Anny's bone skinning / rotated frames so offsets follow bent
 limbs). The item's photo is taken apart (fabric.py) into an illumination-
 flattened base colour, period-aligned seamless tile (mapped at real-world
 scale on native 360-degree UVs) and/or unmixed print decals (faded smoothly
-to the front). Local BVH/SDF push-out + adaptive-pin cloth settle + 360-degree
+to the front). Local BVH/SDF push-out (no cloth simulation) + 360-degree
 occlusion and dynamic body-skin hiding eliminate clipping in both the still
 render and the baked GLB 3D viewer.
 """
 import os
+import tempfile
 from functools import lru_cache
 from pathlib import Path
 from typing import List, Optional
@@ -392,7 +393,13 @@ def render_outfit(body: dress.BodySpec, pose_id: str, garments: List[dress.Garme
                   model_path: Optional[str] = None) -> None:
     """`garments` bottom layer first (plan 11 draw order). `model_path`:
     also export the dressed scene as a GLB (glb.py) for the 3D viewer."""
-    import tempfile
+    # tiles / decals live here until the GLB bake has read them
+    with tempfile.TemporaryDirectory(prefix="outfit3d-") as tmp:
+        _render_outfit(body, pose_id, garments, out_path, model_path, tmp)
+
+
+def _render_outfit(body: dress.BodySpec, pose_id: str, garments: List[dress.Garment], out_path: str,
+                   model_path: Optional[str], tmp: str) -> None:
     from PIL import Image
 
     rest_verts, rest_bones = _rest(body)
@@ -446,16 +453,12 @@ def render_outfit(body: dress.BodySpec, pose_id: str, garments: List[dress.Garme
     # (static MakeHuman delete_verts leave holes at necklines, cuffs, and tucked waists)
     body_obj = dress._mesh(scene, "body", posed, faces)
     body_obj.data.materials.append(dress._material("skin", color=(0.73, 0.73, 0.75)))
-    collider = dress._mesh(scene, "collider", posed, faces)  # whole body, not rendered
-    collider.hide_render = True
-    colliders = [collider]
     body_surface = collision.Surface(posed[:mhclo.BODY_VERTS], faces)
     collider_surfaces = [body_surface]
 
     drawn = []         # final Blender objects, bottom layer first
     drawn_slots = []   # matching slot name per object
     drawn_no_occlude = set()  # small hardware (e.g. belt buckle) that shouldn't punch holes behind it
-    tmp = tempfile.mkdtemp()
 
     for i, (g, c) in enumerate(wearing):
         rigid = g.slot in RIGID
@@ -513,7 +516,7 @@ def render_outfit(body: dress.BodySpec, pose_id: str, garments: List[dress.Garme
         mesh.uv_layers.new(name="uv").data.foreach_set("uv", c.uvs[tu.ravel()].astype(np.float32).ravel())
 
         detail = c.texture if c.texture and os.path.exists(c.texture) else None
-        ao_path, bump_path, norm_path = shading.prepare_detail_maps(detail, tmp, f"det{i}")
+        ao_path, bump_path, norm_path = shading.detail_maps(detail)
 
         fab = fabric.analyse(g.image, tags=g.tags) if g.image is not None else fabric.Fabric(g.color)
         px = dress.to_px(vn, cam_n)

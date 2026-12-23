@@ -18,7 +18,7 @@ async function fetchList(path: string, token: string): Promise<Wardrobe[]> {
     await apiClient.getWithAuth<WardrobeListResponse>(path, token);
   const wardrobes = raw.map((w) => ({ ...w, item_count: item_counts[w._id] }));
   // warm the per-wardrobe cache so opening a detail screen needs no GET
-  wardrobes.forEach((w) => writeCache(wardrobeKey(w._id), w));
+  await Promise.all(wardrobes.map((w) => writeCache(wardrobeKey(w._id), w)));
   return wardrobes;
 }
 
@@ -26,7 +26,7 @@ async function fetchList(path: string, token: string): Promise<Wardrobe[]> {
 async function patchLists(patch: (list: Wardrobe[]) => Wardrobe[]) {
   for (const key of [ALL_KEY, OWNED_KEY]) {
     const list = await readCache<Wardrobe[]>(key);
-    if (list) writeCache(key, patch(list));
+    if (list) await writeCache(key, patch(list));
   }
 }
 
@@ -34,7 +34,7 @@ async function patchLists(patch: (list: Wardrobe[]) => Wardrobe[]) {
 // so the list screen shows the edit without a refetch. Merging keeps
 // client-only fields (item_count) that API responses don't carry.
 export async function storeWardrobe(w: Wardrobe): Promise<Wardrobe> {
-  writeCache(wardrobeKey(w._id), w);
+  await writeCache(wardrobeKey(w._id), w);
   await patchLists((list) =>
     list.map((x) => (x._id === w._id ? { ...x, ...w } : x))
   );
@@ -126,7 +126,7 @@ export async function createWardrobe(
     token,
     payload
   );
-  writeCache(wardrobeKey(wardrobe._id), wardrobe);
+  await writeCache(wardrobeKey(wardrobe._id), wardrobe);
   await patchLists((list) => [{ ...wardrobe, item_count: 0 }, ...list]);
   return wardrobe;
 }

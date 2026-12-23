@@ -24,7 +24,7 @@ export async function cached<T>(
     }
   }
   const value = await fetcher();
-  await AsyncStorage.setItem(key, JSON.stringify(value));
+  await writeCache(key, value);
   return value;
 }
 
@@ -37,8 +37,15 @@ export async function readCache<T>(key: string): Promise<T | null> {
   }
 }
 
+// Never throws: a full or broken storage must not fail the request whose
+// result is being cached. The old entry goes, so it can't be read as current.
 export async function writeCache(key: string, value: unknown): Promise<void> {
-  await AsyncStorage.setItem(key, JSON.stringify(value));
+  try {
+    await AsyncStorage.setItem(key, JSON.stringify(value));
+  } catch (e) {
+    console.log("Cache write failed", key, e);
+    await AsyncStorage.removeItem(key).catch(() => {});
+  }
 }
 
 export function dropCache(key: string) {

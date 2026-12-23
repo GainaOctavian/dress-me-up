@@ -74,8 +74,10 @@ def save_my_body(db: Database, user_id: str, request: dto_in.SaveMyBody) -> mode
     _db("Error saving body", bodies_repo.replace_body, db, body)
     try:
         queue.publish(queue.BODY_QUEUE, {"body_id": body.id})
-    except Exception:  # RabbitMQ down: saving again re-queues it
-        pass
+    except Exception:  # RabbitMQ down: say so instead of "building" forever; saving again retries
+        body = body.model_copy(update={
+            "status": "failed", "error": "The build couldn't be started. Please try again in a minute."})
+        _db("Error saving body", bodies_repo.replace_body, db, body)
     return body
 
 

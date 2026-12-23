@@ -18,7 +18,10 @@ numpy + Pillow only at import time (scipy used when present); `bpy` is
 imported inside `build_material` so the rest is testable anywhere:
 `python app/backend/renderer/shading.py`.
 """
+import hashlib
 import os
+import tempfile
+from functools import lru_cache
 from pathlib import Path
 from typing import Dict, Optional, Sequence, Tuple
 
@@ -176,6 +179,17 @@ def prepare_detail_maps(detail_path: Optional[str], out_dir: str, prefix: str
     ao_path = _save8(ao, os.path.join(out_dir, f"{prefix}_ao.png"))
     bump_path = _save8(hp, os.path.join(out_dir, f"{prefix}_bump.png"))
     return ao_path, bump_path, normal_path
+
+
+@lru_cache(maxsize=256)
+def detail_maps(detail_path: Optional[str]) -> Tuple[Optional[str], Optional[str], Optional[str]]:
+    """`prepare_detail_maps`, once per process for each garment texture: they
+    ship with the image and never change, and the 2048 px blurs are slow. One
+    fixed folder, so restarts overwrite the maps instead of piling them up."""
+    if not detail_path:
+        return None, None, None
+    out_dir = os.path.join(tempfile.gettempdir(), "dress-me-up-detail-maps")
+    return prepare_detail_maps(detail_path, out_dir, hashlib.sha1(detail_path.encode()).hexdigest()[:12])
 
 
 # ------------------------------------------------------------- PBR presets
@@ -352,16 +366,19 @@ def build_material(name, colour, subcategory=None, tags=(), tile_path=None, tile
         return n.outputs["Value"]
 
     # --- base colour
+    base_out = None
     if tile_path:
         mapping = nodes.new("ShaderNodeMapping")
         mapping.vector_type = "POINT"
         mapping.inputs["Scale"].default_value = (float(tile_uv_scale[0]), float(tile_uv_scale[1]), 1.0)
         links.new(uv(tile_uv_map), mapping.inputs["Vector"])
         base_out = image(tile_path, mapping.outputs["Vector"], "REPEAT").outputs["Color"]
-    else:
+    elif decals_path or detail_ao_path:
         rgb = nodes.new("ShaderNodeRGB")
         rgb.outputs[0].default_value = (*srgb_to_linear(tuple(colour[:3])), 1.0)
         base_out = rgb.outputs[0]
+    else:  # one plain colour: no nodes, so glb.py needs no baked texture for it
+        put("Base Color", (*srgb_to_linear(tuple(colour[:3])), 1.0))
 
     # --- prints, faded smoothly to the front
     if decals_path:
@@ -397,7 +414,8 @@ def build_material(name, colour, subcategory=None, tags=(), tile_path=None, tile
         links.new(base_out, mul.inputs["Color1"])
         links.new(math("ADD", ao.outputs["Color"], AO_DECODE_OFFSET), mul.inputs["Color2"])
         base_out = mul.outputs["Color"]
-    links.new(base_out, bsdf.inputs["Base Color"])
+    if base_out is not None:
+        links.new(base_out, bsdf.inputs["Base Color"])
 
     # --- normal: asset normal map -> detail bump -> micro-weave
     normal = None
@@ -476,6 +494,12 @@ if __name__ == "__main__":
     assert prepare_detail_maps(str(root / "spamrakuen_tbm_glasses_frames_01/TBM_Glasses_Frames_01.png"),
                                out, "glasses") == (None, None, None)
     assert prepare_detail_maps(None, out, "x") == (None, None, None)
+    assert detail_maps(None) == (None, None, None)
+    hoodie = str(root / cases["hoodie"])
+    first = detail_maps(hoodie)
+    assert all(os.path.isfile(p) for p in first[:2])
+    t = time.time()
+    assert detail_maps(hoodie) is first and time.time() - t < 0.01, "detail maps not cached"
     print("detail maps ok")
 
     quad_v = np.array([[0, 0, 0], [0.5, 0, 0], [0.5, 0, 0.5], [0, 0, 0.5]], float)

@@ -1,16 +1,15 @@
 """Geometric clipping fixes between the body and the garment layers.
 
-The cloth simulation (mhclo.settle) is short and soft: it leaves some
-clipping on low-poly garments, on garments started inside the layer under
-them, and where the modelled garment doesn't match the posed body. These
-helpers fix what's left with plain geometry:
+Modelled garments clip where they don't match the posed body, where they are
+low-poly, and where they start inside the layer under them. Plain geometry
+fixes that (it replaced the cloth simulation of the first versions):
 
 - push_out: garment vertices inside (or too close to) the body / the layers
   under them move out along the collider's smooth outward normal, the
   displacement smoothed over the garment so hems and waistbands don't kink.
 - tuck_top / taper_into_shoes: a tucked top goes inside the trousers, trouser
   cuffs inside the boots.
-- project_onto_surface: rigid accessories (belt, tie) onto the settled cloth.
+- project_onto_surface / project_tie_onto_front: bags / ties onto the cloth.
 - hide_covered_360 / hide_body_under (Blender): faces of inner layers / skin
   fully covered by an outer garment are deleted, in every direction (not
   just toward the camera), so nothing pokes through in the 3D viewer.

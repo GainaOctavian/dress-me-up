@@ -182,6 +182,7 @@ class OutfitRender(BaseModel):
     image_key: Optional[str] = None  # renders/<outfit>/<pose>-<sha10>.webp
     model_key: Optional[str] = None  # same, .glb: the dressed scene for the 3D viewer
     error: Optional[str] = None
+    attempts: int = 0  # times the renderer started this version
 
 
 class ImageAssetStatus(str, Enum):

@@ -121,7 +121,8 @@ def _check_body(db: Database, user_id: str, body_id, pose_id) -> None:
 def _queue_render(db: Database, outfit: models.Outfit) -> None:
     """Dressed outfits: bump the render version and queue a 3D render
     (plan 19). The previous image stays until the new one replaces it.
-    Never fails the request: a lost job just leaves the old render."""
+    Never fails the request: if the job can't be queued the old render stays,
+    marked failed (`queued` would keep the app polling for nothing)."""
     if not outfit.body_id:
         return
     render = outfit.render or models.OutfitRender()
@@ -131,12 +132,27 @@ def _queue_render(db: Database, outfit: models.Outfit) -> None:
     _db(
         f"Error queueing render for outfit {outfit.id}",
         outfits_repo.update_outfit_by_id, db, outfit.id,
-        {"render": render.model_copy(update={"status": "queued", "version": version, "error": None}).model_dump()}
+        {"render": render.model_copy(update={
+            "status": "queued", "version": version, "error": None, "attempts": 0}).model_dump()}
     )
     try:
         queue.publish(queue.RENDER_QUEUE, {"outfit_id": outfit.id, "version": version})
     except Exception:
-        pass
+        _db(
+            f"Error updating render for outfit {outfit.id}",
+            outfits_repo.update_outfit_by_id, db, outfit.id,
+            {"render.status": "failed", "render.error": "The render queue is unavailable"}
+        )
+
+
+def _delete_render(outfit: models.Outfit) -> None:
+    """The stored image and 3D model (best effort, like delete_asset)"""
+    for key in (outfit.render.image_key, outfit.render.model_key) if outfit.render else ():
+        if key:
+            try:
+                s3.delete(key)
+            except Exception:
+                pass
 
 
 def to_out(db: Database, outfits: List[models.Outfit]) -> List[dto_out.OutfitOut]:
@@ -280,7 +296,9 @@ def update_outfit(
             f"Error updating outfit {outfit_id}",
             outfits_repo.update_outfit_by_id, db, outfit_id, update_data
         )
-    if not clearing_body and (update_data.keys() & {"items", "body_id", "pose_id"}):  # not for a rename or (un)share
+    if clearing_body:  # nothing points at the old render any more
+        _delete_render(outfit)
+    elif update_data.keys() & {"items", "body_id", "pose_id"}:  # not for a rename or (un)share
         _queue_render(db, _get_outfit(db, outfit_id))
     return _get_outfit(db, outfit_id)
 
@@ -293,9 +311,4 @@ def delete_outfit(db: Database, outfit_id: str, user_id: str) -> None:
         outfits_repo.delete_outfit_by_id, db, outfit_id
     )
     image_service.delete_asset(db, outfit.image_asset_id)
-    for key in (outfit.render.image_key, outfit.render.model_key) if outfit.render else ():
-        if key:
-            try:
-                s3.delete(key)
-            except Exception:
-                pass  # best effort, like delete_asset
+    _delete_render(outfit)

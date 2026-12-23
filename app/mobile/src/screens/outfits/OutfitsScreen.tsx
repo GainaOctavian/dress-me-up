@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
   FlatList,
@@ -55,6 +55,7 @@ const OutfitsScreen: React.FC<Props> = ({ navigation }) => {
       } catch (e) {
         console.log("Failed to load outfits", e);
         setError("Could not load outfits. Please try again.");
+        setOutfits((prev) => [...prev]); // new array: keeps the render polling below going
       } finally {
         setLoading(false);
         setRefreshing(false);
@@ -70,12 +71,15 @@ const OutfitsScreen: React.FC<Props> = ({ navigation }) => {
     }, [load])
   );
 
-  // 3D renders in flight: refresh the list until they land
-  useEffect(() => {
-    if (!outfits.some((o) => o.render?.status === "queued")) return;
-    const timer = setTimeout(() => void load(true), 5000);
-    return () => clearTimeout(timer);
-  }, [outfits, load]);
+  // 3D renders in flight: refresh the list until they land (only while it's
+  // on screen: the detail screen polls its own outfit)
+  useFocusEffect(
+    useCallback(() => {
+      if (!outfits.some((o) => o.render?.status === "queued")) return;
+      const timer = setTimeout(() => void load(true), 5000);
+      return () => clearTimeout(timer);
+    }, [outfits, load])
+  );
 
   // item image URLs expire (~24h): refetch once per visit if one breaks
   const refetchedImages = useRef(false);

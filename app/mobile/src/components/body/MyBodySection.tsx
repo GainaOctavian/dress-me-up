@@ -60,6 +60,7 @@ export const MyBodySection: React.FC<{ onChange?: () => void }> = ({ onChange })
         setError(null); // a poll that failed earlier (server restarting) is history now
       } catch {
         setError("Could not load your body model.");
+        setBody((prev) => prev && { ...prev }); // new object: keeps the build polling below going
       }
     },
     [token]
