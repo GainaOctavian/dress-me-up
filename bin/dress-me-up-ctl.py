@@ -23,6 +23,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 import uuid
+from collections import Counter
 from pathlib import Path
 
 HELP = """\
@@ -38,7 +39,7 @@ item <i>                              one item in full
 item new <name> photo=<path> wardrobe=<w> [type= tags=a,b colors=a,b]
 item set <i> name= type= category= tags= colors= photo=
 item put <i> <w>                      into a wardrobe | take <i> <w> out | delete <i>
-types [word]                          garment types for type=
+types [word]                          garment types for type=: the families, or all that match
 outfits [wardrobe]
 outfit <o>                            one outfit in full, layers bottom to top as saved
 outfit new <name> items=a,b [wardrobe=<w> body=male|female|me pose=]
@@ -426,11 +427,18 @@ class Ctl:
 
     def do_types(self, words):
         table = self.api("GET", "/meta/layering")["subcategories"]
-        by = {}
+        if not words:  # hundreds of them: the families, with how many kinds each has
+            kinds = Counter(v.get("family", k) for k, v in table.items())
+            by = {}
+            for k, n in kinds.items():
+                by.setdefault(table[k]["category"], []).append(k + (f"+{n - 1}" if n > 1 else ""))
+            return "\n".join([*(f"{c}: {' '.join(ks)}" for c, ks in by.items()),
+                              f"{len(table)} types; +n = more kinds, see them with types <word>"])
+        word, by = " ".join(words).lower(), {}
         for k, v in table.items():
-            if not words or words[0].lower() in f"{k} {v['label']} {v['category']}".lower():
+            if word in f"{k} {v['label']} {v['category']} {v.get('family', '')} {v.get('words', '')}".lower():
                 by.setdefault(v["category"], []).append(k)
-        return "\n".join(f"{c}: {' '.join(ks)}" for c, ks in by.items()) or f"no type matches '{words[0]}'"
+        return "\n".join(f"{c}: {' '.join(ks)}" for c, ks in by.items()) or f"no type matches '{word}'"
 
     # --- outfits
     @staticmethod

@@ -55,6 +55,7 @@ export const createItemStyles = (colors: ThemeColors) =>
       justifyContent: "center",
       backgroundColor: "rgba(0,0,0,0.35)", // dims the photo in both themes
     },
+    typePicker: { gap: 8 },
     chipWrap: {
       flexDirection: "row",
       flexWrap: "wrap",

@@ -1,0 +1,39 @@
+# Material definition for fabric_1_front_1033919Material
+
+name fabric_1_front_1033919Material
+description Halterpantsuit4 material
+ambientColor 1.0 1.0 1.0
+diffuseColor 0.3961 0.0 0.7922
+specularColor 0.075 0.075 0.075
+shininess 0.0
+emissiveColor 0.0 0.0 0.0
+opacity 1.0
+translucency 0.0
+
+shadeless False
+wireframe False
+transparent False
+alphaToCoverage True
+backfaceCull False
+depthless False
+
+castShadows True
+
+receiveShadows True
+
+
+shader shaders/glsl/litsphere
+
+shaderParam litsphereTexture litspheres/lit_matte.png
+shaderParam AdditiveShading 0.17
+
+shaderDefine CALC_NORMAL_Z
+
+shaderConfig diffuse True
+shaderConfig bump False
+shaderConfig normal False
+shaderConfig displacement False
+shaderConfig spec False
+shaderConfig vertexColors False
+shaderConfig transparency True
+shaderConfig ambientOcclusion True

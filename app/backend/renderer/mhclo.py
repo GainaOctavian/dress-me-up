@@ -12,7 +12,7 @@ scale factors are measured on the REST body, and offsets rotate with the
 body's local surface frame (or the garment is skinned with Anny's bones via
 `fit_skinned`) so sleeves/trousers/shoes never clip into bent limbs.
 """
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from functools import lru_cache
 from pathlib import Path
 from typing import List, Optional
@@ -61,6 +61,14 @@ class Clothes:
     z_depth: int = 50
     texture: Optional[str] = None
     tags: List[str] = field(default_factory=list)
+    # set by `recut`: the vertices moved in rest pose, and those added on a cut
+    stretch: Optional[np.ndarray] = None    # (n, 3) metres, Anny axes
+    cuts: tuple = ()        # per cut: ((m, 2) vertex pairs, (m,) position between them)
+
+    def _with_cuts(self, v: np.ndarray) -> np.ndarray:
+        for pairs, t in self.cuts:
+            v = np.vstack([v, v[pairs[:, 0]] * (1 - t[:, None]) + v[pairs[:, 1]] * t[:, None]])
+        return v
 
     def _scale(self, mh_ref: np.ndarray) -> np.ndarray:
         scale = np.ones(3)
@@ -71,7 +79,7 @@ class Clothes:
     def active_mask(self) -> np.ndarray:
         """Boolean mask of vertices actually used by `self.faces` (split_parts
         keeps all suit vertices in .mhclo/.obj while dropping other parts' faces)."""
-        mask = np.zeros(len(self.refs), dtype=bool)
+        mask = np.zeros(len(self.refs) + sum(len(t) for _, t in self.cuts), dtype=bool)
         for f in self.faces:
             for idx in f:
                 if 0 <= idx < len(mask):
@@ -83,10 +91,15 @@ class Clothes:
         When `rest_body` is provided, `scale` is measured on `rest_body` and
         each vertex's offset is rotated from its reference triangle's rest
         frame into the posed frame so offsets follow bent limbs."""
+        return self._with_cuts(self._fit(body, rest_body))
+
+    def _fit(self, body: np.ndarray, rest_body: Optional[np.ndarray] = None) -> np.ndarray:
         mh = to_mh(body)
         base = (mh[self.refs] * self.weights[:, :, None]).sum(axis=1)
         mh_ref = mh if rest_body is None else to_mh(rest_body)
         scaled = self.offsets * self._scale(mh_ref)
+        if self.stretch is not None:
+            scaled = scaled + to_mh(self.stretch)
         if rest_body is not None:
             f_rest, ok_r = _tri_frames(mh_ref[self.refs])
             f_pose, ok_p = _tri_frames(mh[self.refs])
@@ -106,7 +119,7 @@ class Clothes:
         bone transforms transferred from the 3 reference body vertices.
         Any vertex referencing an unskinned helper vertex falls back to
         frame-rotated `fit(posed_body, rest_body=rest_body)`."""
-        v_rest = self.fit(rest_body)
+        v_rest = self._fit(rest_body)
         n_skin = len(vertex_bone_indices)
         # relative 4x4 bone transform from rest pose to posed pose
         rel = bone_poses_posed @ np.linalg.inv(bone_poses_rest)  # (B, 4, 4)
@@ -135,9 +148,9 @@ class Clothes:
             else:
                 valid_ref[:] = False
         if (~valid_ref).any() and posed_body is not None:
-            fb = self.fit(posed_body, rest_body=rest_body)
+            fb = self._fit(posed_body, rest_body=rest_body)
             out[~valid_ref] = fb[~valid_ref]
-        return out
+        return self._with_cuts(out)
 
     def triangles(self):
         """(tris vertex indices, tris uv indices)."""
@@ -193,7 +206,8 @@ def load(mhclo_path: str) -> Clothes:
         if section == "delete" and (head[0].isdigit()):
             delete.extend(_ranges(s.split()))
             continue
-        section = None
+        if refs or section == "delete":  # some files name the material between "verts" and its rows
+            section = None
         meta.setdefault(head, []).append(s.split()[1:])
     scales = {}
     for axis, key in enumerate(("x_scale", "y_scale", "z_scale")):
@@ -227,6 +241,189 @@ def load(mhclo_path: str) -> Clothes:
         z_depth=int(meta.get("z_depth", [[50]])[0][0]), texture=texture,
         tags=[t[0].lower() for t in meta.get("tag", []) if t],
     )
+
+
+# ---------------------------------------------------------------- recut
+# One model serves many types: a crop top is a tee cut at the waist, a gilet a
+# jacket without sleeves, a maxi dress a longer shift dress. Works in rest pose
+# (A-pose arms) and leaves clean edges: faces are split along the cut.
+
+ARM_R = 0.085     # m round the arm's axis: the arm in its sleeve, left alone by hems and flares
+SLEEVE_R = 0.12   # ... where a sleeve is cut; more would bite into the waist, beside a hanging arm
+V_HALF = 0.07     # half the width of a V neck, at the neckline it is cut into
+ARMHOLE = 0.012   # m from the shoulder joint out to a sleeveless garment's edge
+
+
+@dataclass(frozen=True)
+class Marks:
+    """Where the recut measures from, on the rest body (Anny axes, metres)."""
+    shoulders: tuple   # (left, right) joints
+    wrists: tuple
+    hip: float         # heights
+    knee: float
+    ankle: float
+    legs: tuple = ()   # per leg: (hip joint, ankle joint)
+
+    def level(self, t: float) -> float:
+        """Height of a `layering.Sub.length`: 0 waist, 1 hip, 2 crotch, 3 knee, 4 ankle; < 0 above the waist."""
+        span = self.shoulders[0][2] - self.hip
+        z = [self.hip + 0.35 * span, self.hip, self.hip - 0.2 * span, self.knee, self.ankle]
+        i = int(np.clip(np.floor(t), 0, 3))
+        return float(z[i] + (z[i + 1] - z[i]) * (t - i))
+
+    def on_arm(self, v: np.ndarray):
+        """(metres past the shoulder along the arm, metres from the arm's axis), the nearest
+        arm. Seen from the front: elbows bend forward, away from the straight axis."""
+        s, d = [], []
+        v = v * [1, 0, 1]
+        for sh, wr in zip(self.shoulders * np.array([1, 0, 1]), self.wrists * np.array([1, 0, 1])):
+            axis = (wr - sh) / np.linalg.norm(wr - sh)
+            along = (v - sh) @ axis
+            s.append(along)
+            d.append(np.linalg.norm(v - sh - along[:, None] * axis, axis=1))
+        i = np.argmin(d, axis=0)
+        return np.choose(i, s), np.choose(i, d)
+
+
+def outline(c: Clothes, rest_body: np.ndarray) -> np.ndarray:
+    """Points all along the garment's edges at rest: a low-poly model has too
+    few vertices to measure a slice of it."""
+    v = c.fit(rest_body)
+    e = np.array([(f[i], f[i - 1]) for f in c.faces for i in range(len(f))])
+    e = np.unique(np.sort(e, axis=1), axis=0)
+    t = np.linspace(0, 1, 7)[:, None, None]
+    return (v[e[:, 0]] * (1 - t) + v[e[:, 1]] * t).reshape(-1, 3)
+
+
+def _clip(c: Clothes, away: np.ndarray) -> Clothes:
+    """Drop the part of the garment where the per-vertex `away` is > 0,
+    splitting the faces that cross 0."""
+    inside = away <= 0
+    n = len(away)
+    faces, face_uvs, uvs = [], [], [tuple(u) for u in c.uvs]
+    new, pairs, ts = {}, [], []
+    for f, u in zip(c.faces, c.face_uvs):
+        k = inside[f]
+        if k.all():
+            faces.append(f)
+            face_uvs.append(u)
+            continue
+        if not k.any():
+            continue
+        of, ou = [], []
+        for i in range(len(f)):
+            a, b, ua, ub = f[i], f[(i + 1) % len(f)], u[i], u[(i + 1) % len(f)]
+            if inside[a]:
+                of.append(a)
+                ou.append(ua)
+            if inside[a] != inside[b]:
+                e = (min(a, b), max(a, b))
+                if e not in new:
+                    new[e] = n + len(pairs)
+                    pairs.append(e)
+                    ts.append(away[e[0]] / (away[e[0]] - away[e[1]]))
+                t = away[a] / (away[a] - away[b])
+                of.append(new[e])
+                ou.append(len(uvs))
+                uvs.append(tuple(c.uvs[ua] * (1 - t) + c.uvs[ub] * t))
+        if len(of) >= 3:
+            faces.append(of)
+            face_uvs.append(ou)
+    cut = ((np.array(pairs), np.array(ts)),) if pairs else ()
+    return replace(c, faces=faces, face_uvs=face_uvs, uvs=np.array(uvs), cuts=c.cuts + cut)
+
+
+def recut(c: Clothes, rest_body: np.ndarray, m: Marks, hem: Optional[float] = None,
+          sleeve: Optional[float] = None, top: Optional[float] = None, lengthen: bool = True,
+          flare: Optional[tuple] = None, two_legs: bool = False, squeeze: bool = False,
+          widths: Optional[list] = None, v_neck: Optional[float] = None) -> Clothes:
+    """`c` with its hem at height `hem` (cut, or stretched down when it ends
+    higher and `lengthen`), sleeves ending at the fraction `sleeve` of the arm
+    (0 = sleeveless) and nothing above height `top`. `flare` (amount, from
+    height): widens it evenly from there to `amount` more at the hem, round the
+    body or round each leg (`two_legs`); `widths` [(height, factor), ...] sets
+    how much instead. `squeeze`: a hem a little too low is pulled up, so its
+    ribbing or edge stays, instead of cut. `v_neck`: a V that deep cut into the
+    front, from the neckline down. A cut that would leave nothing is
+    skipped."""
+    def moved(c, by):  # vertices on a cut follow the ones they lie between
+        by = by[:len(c.refs)]
+        return replace(c, stretch=by if c.stretch is None else c.stretch + by)
+
+    on_arm = m.on_arm
+
+    def clip(c, away):
+        out = _clip(c, away)
+        return out if out.faces else c
+
+    if v_neck:
+        v = c.fit(rest_body)
+        mid = float(np.mean([s[1] for s in m.shoulders]))
+        front = c.active_mask() & (v[:, 1] < mid) & (np.abs(v[:, 0]) < 0.03)
+        if front.any():
+            tip = v[front, 2].max() - v_neck
+            line = tip + np.abs(v[:, 0]) * v_neck / V_HALF
+            c = clip(c, np.minimum(v[:, 2] - line, mid - v[:, 1]))
+    if top is not None:
+        v = c.fit(rest_body)
+        s, d = on_arm(v)
+        # what hangs from the shoulders goes too, hands reach below the waist
+        c = clip(c, np.maximum(v[:, 2] - top, np.where(s > 0, ARM_R - d, -1.0)))
+    if hem is not None:
+        v = c.fit(rest_body)
+        s, d = on_arm(v)
+        arm = np.where(s > 0, d - ARM_R, 1.0)  # A-pose hands hang as low as a jacket's hem
+        body = c.active_mask() & (arm > 0)
+        low = v[body, 2].min() if body.any() else hem
+        high = m.level(-0.6)  # under the armpits
+        if squeeze and low < hem and (high - hem) > 0.75 * (high - low):
+            up = np.zeros_like(v)
+            up[:, 2] = np.maximum(high - v[:, 2], 0.0) * (arm > 0) * (1 - (high - hem) / (high - low))
+            c = moved(c, up)
+        elif low < hem:
+            c = clip(c, np.minimum(hem - v[:, 2], arm))
+        elif lengthen and low - hem > 0.02:
+            # from the waist down, or from the waistband if that sits lower
+            pivot = min(m.level(0), float(v[body, 2].max()) - 0.02)
+            below = np.maximum(pivot - v[:, 2], 0.0) * (arm > 0)
+            drop = np.zeros_like(v)
+            drop[:, 2] = -below * ((pivot - hem) / max(pivot - low, 1e-3) - 1.0)
+            c = moved(c, drop)
+    if flare is not None or widths:
+        v = c.fit(rest_body)
+        s, d = on_arm(v)
+        body = c.active_mask() & ((s <= 0) | (d > ARM_R))
+        amount, start = flare or (0.0, max(z for z, _ in widths))
+        low = v[body, 2].min() if body.any() else start
+        if start - low > 0.02:
+            centre = np.zeros_like(v)
+            if two_legs:
+                for i, (hip, ankle) in enumerate(m.legs):
+                    side = (v[:, 0] > 0) if hip[0] > 0 else (v[:, 0] <= 0)
+                    t = np.clip((hip[2] - v[side, 2]) / (hip[2] - ankle[2]), 0, 1)[:, None]
+                    centre[side] = hip + (ankle - hip) * t
+            else:
+                centre[:, 1] = np.median(v[body & (v[:, 2] < start), 1])
+            if widths:
+                z, k = np.array(sorted(widths)).T
+                more = (np.interp(v[:, 2], z, k) - 1) * body
+            else:
+                more = amount * np.clip((start - v[:, 2]) / (start - low), 0, 1) * body
+            c = moved(c, (v - centre) * more[:, None] * [1, 1, 0])
+    if sleeve is not None and sleeve < 1:
+        v = c.fit(rest_body)
+        if sleeve > 0:
+            s, d = on_arm(v)
+            arm_len = np.linalg.norm(m.wrists[0] - m.shoulders[0])
+            # wider toward the hand, where the torso is far and cuffs are loose
+            away = np.minimum(s - sleeve * arm_len, SLEEVE_R + 0.5 * np.maximum(s - 0.2, 0) - d)
+        else:  # armhole: upright through the shoulder, down to the armpit
+            sh = m.shoulders[0]
+            out = np.abs(v[:, 0]) - abs(sh[0]) - ARMHOLE
+            _, d = on_arm(v)
+            away = np.minimum(out, 0.17 - d)  # the armpit's folds too; the torso is inside `out`
+        c = clip(c, away)
+    return c
 
 
 # ---------------------------------------------------------------- photo texture
@@ -338,4 +535,69 @@ if __name__ == "__main__":
     lm_act = landmarks(all_px, "top", k_dummy, active=active)
     assert lm_all["hem_l"][1] == 1600.0
     assert lm_act["hem_l"][1] == 750.0
+
+    # 4. recut: a tube (the torso) with a sleeve on each side, 5 cm rings
+    def grid(p0, p1, r, steps):  # an open tube of quads from p0 to p1
+        p0, p1 = np.array(p0, float), np.array(p1, float)
+        ax = (p1 - p0) / np.linalg.norm(p1 - p0)
+        e = np.cross(ax, [0.0, 1.0, 0.0])
+        ang = np.linspace(0, 2 * np.pi, 12, endpoint=False)
+        ring = r * (np.cos(ang)[:, None] * e + np.sin(ang)[:, None] * np.array([0.0, 1.0, 0.0]))
+        pts = np.vstack([p0 + (p1 - p0) * t + ring for t in np.linspace(0, 1, steps + 1)])
+        quads = [[j * 12 + i, j * 12 + (i + 1) % 12, (j + 1) * 12 + (i + 1) % 12, (j + 1) * 12 + i]
+                 for j in range(steps) for i in range(12)]
+        return pts, quads
+    marks = Marks(((0.17, 0, 1.4), (-0.17, 0, 1.4)), ((0.55, 0, 1.02), (-0.55, 0, 1.02)), 0.95, 0.5, 0.08)
+    marks = replace(marks, shoulders=tuple(map(np.array, marks.shoulders)), wrists=tuple(map(np.array, marks.wrists)))
+    pts, quads = [], []  # the forearms come forward, as in the real rest pose
+    for part in (((0, 0, 1.45), (0, 0, 0.9), 0.14, 11), ((0.15, 0, 1.4), (0.55, 0, 1.02), 0.06, 8),
+                 ((-0.15, 0, 1.4), (-0.55, 0, 1.02), 0.06, 8)):
+        v, q = grid(*part)
+        quads += [[i + sum(map(len, pts)) for i in f] for f in q]
+        pts.append(v)
+    rest = np.vstack(pts)
+    rest[:, 1] -= 0.8 * np.maximum(np.abs(rest[:, 0]) - 0.3, 0)
+    n = len(rest)
+    top_c = Clothes("top", np.repeat(np.arange(n)[:, None], 3, 1), np.tile([1.0, 0, 0], (n, 1)), np.zeros((n, 3)),
+                    {}, np.zeros(0, int), quads, quads, rest[:, [0, 2]])
+
+    def shape(**kw):
+        g = recut(top_c, rest, marks, **kw)
+        v = g.fit(rest)
+        assert len(v) == len(g.active_mask()) and max(map(max, g.faces)) < len(v)
+        assert max(map(max, g.face_uvs)) < len(g.uvs)
+        moved = g.fit_skinned(rest, np.eye(4)[None], np.eye(4)[None], np.zeros((n, 1), int), np.ones((n, 1)), rest)
+        assert np.allclose(moved, v)
+        return v[g.active_mask()]
+    same = shape()
+    assert len(same) == n
+    crop = shape(hem=1.1)
+    torso = np.abs(crop[:, 0]) < 0.2
+    assert abs(crop[torso, 2].min() - 1.1) < 1e-6 and abs(crop[:, 0].max() - same[:, 0].max()) < 1e-6  # sleeves whole
+    longer = shape(hem=0.6)
+    assert abs(longer[:, 2].min() - 0.6) < 1e-6 and abs(longer[:, 2].max() - same[:, 2].max()) < 1e-6
+    assert abs(shape(hem=0.6, lengthen=False)[:, 2].min() - 0.9) < 1e-6
+    assert 0.25 < shape(sleeve=0.3)[:, 0].max() < 0.36
+    cap = shape(sleeve=0.15)
+    assert cap[np.abs(cap[:, 2] - 1.2) < 1e-6, 0].max() > 0.139  # no bite out of the waist
+    bare = shape(sleeve=0)
+    assert bare[:, 0].max() <= 0.17 + ARMHOLE + 1e-6 and abs(bare[:, 2].min() - 0.9) < 1e-6
+    skirt = shape(top=1.2, hem=0.7)
+    assert abs(skirt[:, 2].min() - 0.7) < 1e-6 and np.abs(skirt[:, 0]).max() < 0.15  # no sleeves left
+    wide = shape(flare=(0.5, 1.1))
+    assert abs(wide[np.abs(wide[:, 2] - 0.9) < 1e-6, 0].max() - 0.14 * 1.5) < 1e-6  # 50% more at the hem
+    assert abs(wide[:, 0].max() - same[:, 0].max()) < 1e-6                         # the sleeves stay
+    waisted = shape(widths=[(1.2, 1.0), (1.0, 0.8), (0.9, 1.3)])
+    at = lambda g, z: g[(np.abs(g[:, 2] - z) < 1e-6) & (np.abs(g[:, 0]) < 0.25), 0].max()
+    assert abs(at(waisted, 1.0) - 0.14 * 0.8) < 1e-6 and abs(at(waisted, 0.9) - 0.14 * 1.3) < 1e-6
+    pulled = shape(hem=0.95, squeeze=True)
+    assert abs(pulled[np.abs(pulled[:, 0]) < 0.2, 2].min() - 0.95) < 1e-6 and len(pulled) == n  # nothing cut off
+    both = recut(recut(top_c, rest, marks, hem=0.7), rest, marks, hem=0.6)  # a second recut adds to the first
+    assert abs(both.fit(rest)[:, 2].min() - 0.6) < 1e-6
+    vee = shape(v_neck=0.2)  # only the front: down to a point in the middle
+    mid_x = np.abs(vee[:, 0]) < 0.02
+    assert 1.2 < vee[mid_x & (vee[:, 1] < 0), 2].max() < 1.31 and abs(vee[mid_x & (vee[:, 1] > 0), 2].max() - 1.45) < 1e-6
+    line = outline(top_c, rest)
+    assert len(line) > 5 * n and abs(line[:, 2].min() - 0.9) < 1e-6
+    assert marks.level(3) == 0.5 and marks.level(-0.5) > marks.level(0) > marks.level(1) == 0.95
     print("mhclo.py self-tests passed")

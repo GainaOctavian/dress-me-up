@@ -1,0 +1,39 @@
+# Material definition for skirtMaterial
+
+name skirtMaterial
+description Asym_skirt3 material
+ambientColor 1.0 1.0 1.0
+diffuseColor 0.64 0.6264 0.5867
+specularColor 0.5 0.5 0.5
+shininess 0.0
+emissiveColor 0.0 0.0 0.0
+opacity 1.0
+translucency 0.0
+
+shadeless True
+wireframe False
+transparent False
+alphaToCoverage True
+backfaceCull False
+depthless False
+
+castShadows True
+
+receiveShadows True
+
+diffuseTexture asym_black_skirt.jpg
+normalmapTexture asym_bs_normals.jpg
+normalmapIntensity 1.0
+
+shader shaders/glsl/litsphere
+
+shaderParam litsphereTexture litspheres/lit_hair.png
+
+shaderConfig ambientOcclusion True
+shaderConfig normal False
+shaderConfig bump False
+shaderConfig displacement False
+shaderConfig vertexColors False
+shaderConfig spec True
+shaderConfig transparency True
+shaderConfig diffuse True

@@ -8,6 +8,9 @@ export interface SubcategoryInfo {
   label: string;
   tucked_default: boolean;
   band: number | null;
+  family: string; // root type of a variant ("turtleneck" -> "sweater"); itself for a root
+  length: number | null; // hem: 0 waist, 1 hip, 2 crotch, 3 knee, 4 ankle (< 0: cropped)
+  words: string; // other names, for searching
 }
 
 export interface LayeringMeta {

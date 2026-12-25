@@ -109,7 +109,7 @@ const DressedCanvas: React.FC<Props & { bodyId: string }> = ({
         : oi;
       const placements = placeItem(live, ref, sub, neutral);
       const meshes = placements.map((p, i) =>
-        skinPlacement(p, ref.fit, sub?.slot, ref.subcategory, neutral, pose, i, placements.length)
+        skinPlacement(p, ref.fit, sub?.slot, sub?.family, neutral, pose, i, placements.length)
       );
       return { oi, ref, meshes };
     });

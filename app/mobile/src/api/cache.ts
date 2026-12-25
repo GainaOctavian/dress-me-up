@@ -4,7 +4,7 @@ import AsyncStorage from "@react-native-async-storage/async-storage";
 const PREFIX = "cache:";
 // Bump when cached API data changes shape or gets backfilled server-side
 // (v2: items gained `subcategory`). Old entries are ignored, then cleared.
-const VERSION = "v7";
+const VERSION = "v8"; // v8: layering meta with families
 
 export const cacheKey = (key: string) => `${PREFIX}${VERSION}:${key}`;
 

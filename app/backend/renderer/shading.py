@@ -16,7 +16,7 @@ colour (luminance x 1.6), which blackened dark assets (jean shorts average
 
 numpy + Pillow only at import time (scipy used when present); `bpy` is
 imported inside `build_material` so the rest is testable anywhere:
-`python app/backend/renderer/shading.py`.
+`python -m app.backend.renderer.shading`.
 """
 import hashlib
 import os
@@ -27,6 +27,8 @@ from typing import Dict, Optional, Sequence, Tuple
 
 import numpy as np
 from PIL import Image
+
+from app.backend.common import layering
 
 MAX_DETAIL_SIDE = 2048     # detail maps are processed / written at most this big
 NEUTRAL = 0.5              # encoded value meaning "no change" in both maps
@@ -224,15 +226,36 @@ PRESETS: Dict[str, dict] = {
                       micro_bump_scale=900.0, micro_bump_strength=0.03, detail_strength=0.80),
     "plastic":  dict(roughness=0.15, sheen=0.0, coat=0.50, coat_roughness=0.05,
                      micro_bump_scale=0.0, micro_bump_strength=0.0, detail_strength=0.50),
+    "fur":      dict(roughness=1.0, sheen=0.80, sheen_roughness=0.60, micro_bump_scale=180.0,
+                     micro_bump_strength=0.35, detail_strength=0.80),
+    "rubber":   dict(roughness=0.32, sheen=0.0, coat=0.25, coat_roughness=0.25,
+                     micro_bump_scale=0.0, micro_bump_strength=0.0, detail_strength=0.60),
     "metal":    dict(roughness=0.25, sheen=0.0, metallic=0.90, micro_bump_scale=0.0,
                      micro_bump_strength=0.0, detail_strength=0.50),
 }
 
+# Both tables are read down the family (layering.lineage): a type that isn't
+# listed has its parent's material.
 # hard materials the photo tag must not override (CLIP says "leather" for a watch strap...)
 _FIXED = {"glasses": "plastic", "sunglasses": "plastic", "watch": "metal", "necklace": "metal",
           "bracelet": "metal", "leather_jacket": "leather", "denim_jacket": "denim",
           "jeans": "denim", "sweater": "knit", "beanie": "knit", "cardigan": "knit",
-          "belt": "leather", "dress_shoes": "polished", "heels": "polished"}
+          "belt": "leather", "dress_shoes": "polished", "heels": "polished",
+          "leather_trousers": "leather", "leather_leggings": "leather", "leather_skirt": "leather",
+          "leather_gloves": "leather", "biker_jacket": "leather", "suede_jacket": "suede",
+          "shearling_jacket": "suede", "chukka_boots": "suede", "sheepskin_boots": "suede", "skate_shoes": "suede",
+          "denim_shorts": "denim", "denim_skirt": "denim", "denim_shirt": "denim", "overalls": "denim",
+          "short_sleeve_sweater": "knit", "sweater_dress": "knit", "knit_polo": "knit", "knit_tie": "knit",
+          "knit_gloves": "knit", "leg_warmers": "knit", "faux_fur_coat": "fur", "teddy_coat": "fur",
+          "trapper_hat": "fur", "earmuffs": "fur", "rain_boots": "rubber", "clogs": "rubber", "slides": "rubber",
+          "flip_flops": "rubber", "wetsuit": "rubber", "fitness_band": "rubber", "ski_goggles": "plastic",
+          "silk_scarf": "silk", "satin_bomber": "silk", "slip_dress": "silk", "slip_skirt": "silk",
+          "silk_blouse": "silk", "cummerbund": "silk", "chain_belt": "metal", "fabric_belt": "canvas",
+          "wristband": "fleece", "ring": "metal", "anklet": "metal", "earrings": "metal", "brooch": "metal",
+          "bike_helmet": "plastic", "riding_helmet": "plastic", "motorcycle_helmet": "plastic", "swim_goggles": "plastic",
+          "headphones": "plastic", "suitcase": "plastic", "swim_cap": "rubber", "veil": "silk", "chef_hat": "cotton",
+          "santa_hat": "fleece", "balaclava": "knit",
+          "choker": "leather", "beaded_bracelet": "plastic", "beret": "wool"}
 # defaults when the photo has no material tag
 _DEFAULT = {
     "tank_top": "cotton", "undershirt": "cotton", "t_shirt": "cotton", "shirt": "cotton",
@@ -245,6 +268,28 @@ _DEFAULT = {
     "loafers": "leather", "sandals": "leather", "hat": "wool", "cap": "cotton",
     "tie": "silk", "bow_tie": "silk", "scarf": "wool", "gloves": "leather",
     "bag": "leather", "backpack": "canvas",
+    "henley": "cotton", "peasant_blouse": "cotton", "lace_top": "cotton", "compression_top": "synthetic",
+    "racerback": "synthetic", "sports_jersey": "synthetic", "bra": "synthetic", "underwear": "cotton",
+    "swimsuit": "synthetic", "bikini": "synthetic", "corset": "silk",
+    "fleece_jacket": "fleece", "fleece_vest": "fleece", "track_jacket": "synthetic", "varsity_jacket": "wool",
+    "windbreaker": "synthetic", "rain_jacket": "synthetic", "quilted_jacket": "synthetic", "softshell": "synthetic",
+    "ski_jacket": "synthetic", "shacket": "wool", "waistcoat": "suiting", "utility_vest": "canvas",
+    "peacoat": "wool", "duffle_coat": "wool", "bathrobe": "fleece", "raincoat": "synthetic", "poncho": "wool",
+    "kimono": "silk", "linen_trousers": "canvas", "corduroys": "fleece", "corduroy_jacket": "fleece",
+    "culottes": "cotton", "capri_pants": "cotton", "harem_pants": "cotton", "cargo_pants": "canvas",
+    "work_pants": "canvas", "hiking_pants": "synthetic", "track_pants": "synthetic", "ski_pants": "synthetic",
+    "pajama_pants": "cotton", "running_shorts": "synthetic", "basketball_shorts": "synthetic",
+    "swim_shorts": "synthetic", "tailored_shorts": "suiting", "kilt": "wool", "pencil_skirt": "suiting",
+    "sundress": "cotton", "shirt_dress": "cotton", "t_shirt_dress": "cotton", "pinafore": "cotton",
+    "nightgown": "cotton", "onesie": "fleece", "canvas_shoes": "canvas", "espadrilles": "canvas",
+    "slippers": "wool", "snow_boots": "synthetic", "panama_hat": "canvas", "sun_hat": "canvas",
+    "bucket_hat": "cotton", "flat_cap": "wool", "turban": "cotton", "bandana": "cotton", "neck_warmer": "fleece",
+    "ski_gloves": "synthetic", "mittens": "knit", "fingerless_gloves": "knit", "tote_bag": "canvas",
+    "messenger_bag": "canvas", "duffel_bag": "canvas", "belt_bag": "synthetic", "pocket_square": "silk",
+    "suspenders": "canvas", "face_mask": "cotton", "headband": "cotton", "hair_clip": "plastic",
+    "umbrella": "synthetic",
+    "shopping_bag": "canvas", "ski_suit": "synthetic", "tennis_dress": "synthetic", "kaftan": "cotton",
+    "sundress": "cotton", "tennis_shoes": "synthetic", "cycling_shoes": "synthetic", "opera_gloves": "silk",
 }
 _TAILORED = {"blazer", "coat", "trousers", "trench", "jacket"}
 _MATERIAL_TAGS = ("leather", "denim", "knit", "wool", "cotton", "suede", "canvas")
@@ -253,17 +298,19 @@ _MATERIAL_TAGS = ("leather", "denim", "knit", "wool", "cotton", "suede", "canvas
 def material_preset(subcategory: Optional[str], tags: Sequence[str] = ()) -> str:
     """Name of the PRESETS entry for a garment."""
     sub = (subcategory or "").lower()
-    if sub in _FIXED:
-        return _FIXED[sub]
+    family = layering.lineage(sub)
+    own = next((t for t in family if t in _FIXED or t in _DEFAULT), None)
+    if own in _FIXED:
+        return _FIXED[own]
     tagset = {t.lower() for t in tags or ()}
     for t in _MATERIAL_TAGS:
         if t in tagset:
-            if t == "wool" and sub in _TAILORED:
+            if t == "wool" and _TAILORED & set(family):
                 return "suiting"
-            if t == "leather" and sub in ("boots", "loafers", "sneakers", "sandals"):
+            if t == "leather" and layering.family(sub) in ("boots", "loafers", "sneakers", "sandals"):
                 return "leather"
             return t
-    return _DEFAULT.get(sub, "cotton" if sub else "base")
+    return _DEFAULT.get(own, "cotton" if sub else "base")
 
 
 def pbr_params(subcategory: Optional[str], tags: Sequence[str] = ()) -> dict:
@@ -467,7 +514,7 @@ if __name__ == "__main__":
     root = Path(__file__).resolve().parents[2] / "infra" / "clothes"
     out = tempfile.mkdtemp()
     cases = {
-        "jean_shorts": "cortu_jeans_shorts/jean_shorts_diff.png",
+        "jean_shorts": "punkduck_female_short_jeans/shortjeans.png",
         "shirt": "elvs_male_shirt_untucked_bd1/shirttietex1.png",
         "crude_tshirt_female": "joepal_crude_t-shirt_female/CrudeFemaleTshirtDiffuse.png",
         "wool_pants": "toigo_wool_pants/Pants_wool.png",
@@ -526,6 +573,13 @@ if __name__ == "__main__":
     assert den["micro_bump_scale"] == 500 and den["micro_bump_strength"] == 0.10
     assert len({tuple(sorted(d.items())) for d in (lea, kni, cot, den, sun)}) == 5
     assert set(lea) == set(_BASE)
+    known = set(layering.SUBCATEGORIES)
+    assert not (set(_FIXED) | set(_DEFAULT) | _TAILORED) - known, (set(_FIXED) | set(_DEFAULT)) - known
+    assert not set(_FIXED) & set(_DEFAULT) and {*_FIXED.values(), *_DEFAULT.values()} <= set(PRESETS)
+    assert all(any(t in _FIXED or t in _DEFAULT for t in layering.lineage(k)) for k in known)
+    assert material_preset("turtleneck") == "knit" and material_preset("skinny_jeans", ("leather",)) == "denim"
+    assert material_preset("fleece_jacket") == "fleece" and material_preset("chino_shorts", ("canvas",)) == "canvas"
+    assert material_preset("suit_trousers", ("wool",)) == "suiting" and material_preset("biker_jacket") == "leather"
     print("pbr ok")
 
     assert srgb_to_linear(0.0) == 0.0 and abs(srgb_to_linear(1.0) - 1.0) < 1e-12

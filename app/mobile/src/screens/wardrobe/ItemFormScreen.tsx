@@ -28,6 +28,7 @@ import { uploadImage, waitForProcessing } from "../../api/images";
 import { subcategoryLabel, useLayering } from "../../api/meta";
 import { ITEM_CATEGORIES, ItemCategory } from "../../types/item";
 import { Chip } from "../../components/ui/Chip";
+import { TypePicker } from "../../components/item/TypePicker";
 import { confirmDestructive } from "../../utils/confirm";
 import { WardrobeStackParamList } from "../../navigation/WardrobeNavigator";
 
@@ -154,10 +155,6 @@ export const ItemFormScreen: React.FC<Props> = ({ route, navigation }) => {
     const subCat = subcategory && layering?.subcategories[subcategory]?.category;
     if (subCat && !next.includes(subCat)) setSubcategory(null);
   };
-
-  const typeOptions = Object.entries(layering?.subcategories ?? {}).filter(
-    ([, info]) => categories.includes(info.category)
-  );
 
   // Runs an API call, then goes back to the wardrobe on success.
   const run = async (
@@ -318,19 +315,16 @@ export const ItemFormScreen: React.FC<Props> = ({ route, navigation }) => {
             <Text style={styles.metaValue}>
               {subcategory ? subcategoryLabel(layering, subcategory) : "—"}
             </Text>
-          ) : categories.length === 0 ? (
-            <Text style={itemStyles.hint}>Pick a category to choose the exact type.</Text>
           ) : (
-            <View style={itemStyles.chipWrap}>
-              {typeOptions.map(([key, info]) => (
-                <Chip
-                  key={key}
-                  label={info.label}
-                  selected={subcategory === key}
-                  onPress={() => setSubcategory(subcategory === key ? null : key)}
-                />
-              ))}
-            </View>
+            <TypePicker
+              meta={layering}
+              categories={categories}
+              value={subcategory}
+              onChange={(type, category) => {
+                setSubcategory(type);
+                if (category && !categories.includes(category)) setCategories([...categories, category]);
+              }}
+            />
           )}
 
           <Text style={styles.metaLabel}>Tags</Text>

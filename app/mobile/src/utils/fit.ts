@@ -6,7 +6,7 @@
 // a rect normalized to the body image. _l/_r = the wearer's sides.
 import { BodyPose } from "../types/body";
 import { FitAdjust, GarmentAnchors, OutfitItem, OutfitItemRef } from "../types/outfit";
-import { LayeringMeta } from "../types/layering";
+import { LayeringMeta, SubcategoryInfo } from "../types/layering";
 
 export type Rect = { left: number; top: number; width: number; height: number };
 export type Placement = Rect & { flip?: boolean; rotation?: number };
@@ -49,15 +49,8 @@ const EASE = 1.1;
 const ROLE_PAD: Record<string, number> = {
   base: 1.0, mid: 1.03, insulation: 1.07, outer: 1.12, over: 1.18,
 };
-// Where the hem lands: 0 waist, 1 hip, 2 crotch, 3 knee, 4 ankle (piecewise).
-const LENGTH: Record<string, number> = {
-  tank_top: 1.2, undershirt: 1.2, t_shirt: 1.5, polo: 1.5, blouse: 1.5,
-  shirt: 1.8, sweater: 1.4, sweatshirt: 1.4, hoodie: 1.5, cardigan: 1.5,
-  blazer: 1.8, jacket: 1.6, denim_jacket: 1.4, leather_jacket: 1.4, bomber: 1.2,
-  gilet: 1.4, puffer: 1.6, coat: 3.2, parka: 2.6, trench: 3.3,
-  dress: 2.9, jumpsuit: 4.0,
-};
-const FULL_LENGTH = new Set(["jeans", "trousers", "chinos", "sweatpants", "leggings", "tights"]);
+// What placing a garment needs to know about its type (from the layering meta).
+type SubInfo = Pick<SubcategoryInfo, "slot" | "role" | "family" | "length">;
 
 // photos without anchors (no processed image yet): treat the bbox as the garment
 const BBOX_ANCHORS: GarmentAnchors = {
@@ -70,7 +63,7 @@ const lerp = (a: number, b: number, t: number) => a + (b - a) * t;
 // Usually one rect; a single shoe is drawn on both feet (mirrored on the right).
 export function fitRects(
   ref: OutfitItemRef,
-  sub: { slot: string; role: string } | undefined,
+  sub: SubInfo | undefined,
   pose: BodyPose
 ): Placement[] {
   const one = fitRect(ref, sub, pose);
@@ -90,7 +83,7 @@ export function fitRects(
 
 function fitRect(
   ref: OutfitItemRef,
-  sub: { slot: string; role: string } | undefined,
+  sub: SubInfo | undefined,
   pose: BodyPose
 ): Rect {
   const [W, H] = pose.size;
@@ -108,12 +101,12 @@ function fitRect(
   const levelY = (t: number) => {
     const ys = [k("waist")[1], mid(k("hip_l"), k("hip_r"))[1], k("crotch")[1],
                 mid(k("knee_l"), k("knee_r"))[1], mid(k("ankle_l"), k("ankle_r"))[1]];
-    const i = Math.min(Math.floor(t), 3);
+    const i = Math.max(0, Math.min(Math.floor(t), 3)); // t < 0 (crop tops): above the waist
     return lerp(ys[i], ys[i + 1], t - i);
   };
   const width = (l: string, r: string) => k(l)[0] - k(r)[0];
   const pad = ROLE_PAD[sub?.role ?? "mid"] ?? 1.03;
-  const name = ref.subcategory ?? "";
+  const name = sub?.family ?? "";
 
   // garment scaled by (sx, sy) with garment point `from` landing on body point `to`
   const place = (sx: number, sy: number, from: P, to: P): Rect => ({
@@ -134,7 +127,7 @@ function fitRect(
       const collar = g(a.collar);
       const hemY = Math.max(g(a.hem_l)[1], g(a.hem_r)[1]);
       const top = neck[1] - 0.45 * (neck[1] - eyes[1]); // back of the collar sits above the neck base
-      const sy = (levelY(LENGTH[name] ?? 1.6) - top) / Math.max(1, hemY - collar[1]);
+      const sy = (levelY(sub?.length ?? 1.6) - top) / Math.max(1, hemY - collar[1]);
       // width: the torso column between the sleeves (worker, plan 14) onto the
       // chest with a little ease; without sleeves found, from the length
       const torso = a.shoulder_l && a.shoulder_r ? (a.shoulder_l[0] - a.shoulder_r[0]) * gw : 0;
@@ -154,8 +147,10 @@ function fitRect(
       const hemY = Math.max(g(a.hem_l)[1], g(a.hem_r)[1]);
       const ankle = mid(k("ankle_l"), k("ankle_r"))[1];
       const floor = k("heel_l")[1];
-      const sy = FULL_LENGTH.has(name)
-        ? (lerp(ankle, floor, 0.5) - y) / Math.max(1, hemY - topY)
+      // a type with a known length ends there; plain shorts and skirts keep the photo's proportions
+      const end = sub?.length == null ? null : sub.length >= 4 ? lerp(ankle, floor, 0.5) : levelY(sub.length);
+      const sy = end != null
+        ? (end - y) / Math.max(1, hemY - topY)
         : (sx / pad) * FLAT_TO_WORN;
       return place(sx, sy, [(g(a.top_l)[0] + g(a.top_r)[0]) / 2, topY], [k("crotch")[0], y]);
     }
@@ -192,6 +187,32 @@ function fitRect(
       return box(k("wrist_l")[0], k("wrist_l")[1] - eyeGap * 0.6, eyeGap * 1.3, eyeGap * 1.2);
     case "hands":
       return box(k("wrist_r")[0], k("wrist_r")[1], eyeGap * 2.4, eyeGap * 3);
+    case "ears":
+      // a pair on one photo: as wide as the head, hanging from the ears
+      return box(eyes[0], eyes[1] + eyeGap * 0.2, eyeGap * 3, eyeGap * 0.8);
+    case "face":
+      return box(eyes[0], eyes[1] + eyeGap * 0.3, eyeGap * 2.2, eyeGap * 1.5);
+    case "hair": {
+      const w = eyeGap * (name === "hair_clip" ? 1.2 : 2.8);
+      const cx = eyes[0] + (name === "hair_clip" ? eyeGap * 0.9 : 0);
+      return box(cx, k("head_top")[1] + eyeGap * 0.1, w, eyeGap * 0.9);
+    }
+    case "fingers":
+      return box(k("wrist_r")[0], k("wrist_r")[1] + eyeGap * 1.6, eyeGap * 0.5, eyeGap * 0.5);
+    case "ankle":
+      return box(k("ankle_l")[0], k("ankle_l")[1] - eyeGap * 0.7, eyeGap * 1.4, eyeGap * 0.8);
+    case "chest": {
+      // the wearer's left breast pocket
+      const s = eyeGap * (name === "brooch" ? 0.7 : 1.1);
+      const y = lerp(neck[1], k("waist")[1], 0.35);
+      return box(lerp(neck[0], k("chest_l")[0], 0.5), y - s / 2, s, s);
+    }
+    case "straps":
+      return box(neck[0], neck[1], width("chest_l", "chest_r") * 0.75, levelY(0.35) - neck[1]);
+    case "held": {
+      const h = levelY(4) - k("wrist_r")[1];
+      return box(k("wrist_r")[0], k("wrist_r")[1] - h * 0.1, h * 0.4, h);
+    }
     case "bag": {
       const chest = width("chest_l", "chest_r");
       return box(k("wrist_r")[0] - chest * 0.2, k("wrist_r")[1] - chest * 0.4, chest * 0.8, chest * 0.9);
@@ -211,7 +232,7 @@ const bodyHeight = (pose: BodyPose) => pose.keypoints.heel_l[1] - pose.keypoints
 export function placeItem(
   oi: OutfitItem,
   ref: OutfitItemRef,
-  sub: { slot: string; role: string } | undefined,
+  sub: SubInfo | undefined,
   pose: BodyPose
 ): Placement[] {
   const a = oi.fit_adjust;

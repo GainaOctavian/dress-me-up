@@ -1,0 +1,36 @@
+# Material definition for elvs_covid_goggles_uni1
+
+name elvs_covid_goggles_uni1
+description Elvs_covid_goggles_uni1 material
+ambientColor 1.0 1.0 1.0
+diffuseColor 0.5 0.5 0.5
+specularColor 0.8 0.8 0.8
+shininess 0.5
+emissiveColor 0.0 0.0 0.0
+opacity 1.0
+translucency 0.5
+
+shadeless False
+wireframe False
+transparent True
+alphaToCoverage True
+backfaceCull False
+depthless False
+
+castShadows True
+
+receiveShadows True
+
+
+shader shaders/glsl/phong
+
+shaderParam litsphereTexture litspheres/lit_leather.png
+
+shaderConfig diffuse True
+shaderConfig bump True
+shaderConfig normal True
+shaderConfig displacement True
+shaderConfig spec True
+shaderConfig vertexColors True
+shaderConfig transparency True
+shaderConfig ambientOcclusion True

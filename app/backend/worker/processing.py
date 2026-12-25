@@ -188,6 +188,24 @@ def dominant_colors(cutout: Image.Image, k: int = 4, min_share: float = 0.15) ->
 # garment types come from common/layering.py (plan 11): the best match sets
 # subcategory + category, and its label becomes a tag
 GARMENTS = {key: sub.prompt for key, sub in layering.SUBCATEGORIES.items()}
+# Two steps, because hundreds of close prompts at once would make CLIP miss
+# what it gets right: first the family (tee, sweater, boots, ...), then a
+# variant of it (turtleneck) only when CLIP is fairly sure; else the plain type.
+FAMILIES = {}
+for _key in GARMENTS:
+    FAMILIES.setdefault(layering.family(_key), []).append(_key)
+VARIANT_MIN_PROB = 0.5  # ponytail: a first guess, tune it on real photos like TAG_MIN_PROB
+
+
+def pick_type(probs_of) -> str:
+    """`probs_of(types)` -> their probabilities (one softmax over just those)."""
+    def best(types):
+        p = [float(x) for x in probs_of(types)]
+        i = max(range(len(p)), key=p.__getitem__)
+        return types[i], p[i]
+    root, _ = best(list(FAMILIES))
+    kind, p = best(FAMILIES[root])
+    return kind if p >= VARIANT_MIN_PROB else root
 
 # one tag per group, only when CLIP is fairly sure
 TAG_GROUPS = {
@@ -243,9 +261,10 @@ def suggest(cutout: Image.Image) -> dict:
         return (100.0 * img @ text_features.T).softmax(dim=-1)[0]
 
     garment_keys = list(GARMENTS)
-    garment = garment_keys[int(probs(prompts["garment"]).argmax())]
+    garment = pick_type(lambda types: probs(prompts["garment"][[garment_keys.index(t) for t in types]]))
     sub = layering.SUBCATEGORIES[garment]
-    tags = [sub.label.lower()]
+    # "turtleneck" + "sweater": both are words people filter by
+    tags = [layering.SUBCATEGORIES[t].label.lower() for t in layering.lineage(garment)]
     for group, names in TAG_GROUPS.items():
         p = probs(prompts[group])
         best = int(p.argmax())

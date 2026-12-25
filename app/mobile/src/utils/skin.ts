@@ -54,7 +54,8 @@ function skeleton(pose: BodyPose): Skeleton {
   };
 }
 
-function bonesFor(slot: string | undefined, subcategory: string | null | undefined,
+// `family`: the type's root (layering meta), so every kind of skirt hangs like a skirt
+function bonesFor(slot: string | undefined, family: string | undefined,
                   index: number, count: number): BoneName[] {
   switch (slot) {
     case "torso":
@@ -62,15 +63,22 @@ function bonesFor(slot: string | undefined, subcategory: string | null | undefin
       return ["torso", "upper_l", "fore_l", "upper_r", "fore_r"];
     case "legs":
       // a skirt hangs from the waist; it shouldn't split with the legs
-      return subcategory === "skirt" ? ["torso"] : ["torso", "thigh_l", "shin_l", "thigh_r", "shin_r"];
+      return family === "skirt" ? ["torso"] : ["torso", "thigh_l", "shin_l", "thigh_r", "shin_r"];
     case "head":
     case "eyes":
+    case "ears":
+    case "face":
+    case "hair":
       return ["head"];
     case "wrist":
       return ["fore_l"];
     case "hands":
+    case "fingers":
+    case "held":
     case "bag":
       return ["fore_r"];
+    case "ankle":
+      return ["shin_l"];
     case "feet":
       // a single shoe is drawn twice (left foot first); a pair spans both
       return count === 2 ? [index === 0 ? "shin_l" : "shin_r"] : ["feet"];
@@ -83,7 +91,7 @@ export function skinPlacement(
   p: Placement,
   fit: GarmentAnchors | null | undefined,
   slot: string | undefined,
-  subcategory: string | null | undefined,
+  family: string | undefined,
   neutral: BodyPose,
   target: BodyPose,
   index = 0,
@@ -96,7 +104,7 @@ export function skinPlacement(
   const toPx = (u: number, v: number): V =>
     add(center, rotate([(u - 0.5) * p.width * W, (v - 0.5) * p.height * H], theta));
 
-  const names = bonesFor(slot, subcategory, index, count);
+  const names = bonesFor(slot, family, index, count);
   const N = skeleton(neutral);
   const T = skeleton(target);
   const G: Skeleton = { ...N };

@@ -72,7 +72,8 @@ class FakeApi(BaseHTTPRequestHandler):
             ("GET", "/bodies/"): {"bodies": [{"id": "mannequin_male", "kind": "mannequin", "gender": "male", "status": "ready",
                                               "poses": {"neutral": {}, "walk": {}}, "measurements_cm": {}}]
                                   + ([db["body"]] if db["body"] else [])},
-            ("GET", "/meta/layering"): {"subcategories": {"jeans": {"category": "bottom", "label": "Jeans"},
+            ("GET", "/meta/layering"): {"subcategories": {"jeans": {"category": "bottom", "label": "Jeans", "family": "jeans", "words": ""},
+                                                          "mom_jeans": {"category": "bottom", "label": "Mom jeans", "family": "jeans", "words": "high waist"},
                                                           "shirt": {"category": "top", "label": "Shirt"}}},
             ("POST", "/images/upload-url"): {"image_asset_id": "a9", "fields": {"key": "k"}, "max_bytes": 1000,
                                              "url": f"http://127.0.0.1:{self.server.server_port}/s3/upload"},
@@ -146,7 +147,10 @@ class CtlTest(unittest.TestCase):
         self.assertIn("Ana <ana@test.io>", self.ctl("state"))
         self.assertIn("Test wardrobe (4)", self.ctl("state"))
         self.assertIn("Gray shirt  shirt  photo processed", self.ctl("items", "test wardrobe"))
-        self.assertEqual(self.ctl("types", "bott"), "bottom: jeans")
+        self.assertEqual(self.ctl("types", "bott"), "bottom: jeans mom_jeans")
+        self.assertEqual(self.ctl("types", "high", "waist"), "bottom: mom_jeans")
+        self.assertIn("bottom: jeans+1\ntop: shirt\n3 types", self.ctl("types"))
+        self.assertEqual(self.ctl("types", "zzz"), "no type matches 'zzz'")
 
     def test_outfit_from_a_script(self):
         out = self.ctl(script=f'''# dress it, change it, wait, download

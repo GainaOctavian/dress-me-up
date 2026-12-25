@@ -23,7 +23,7 @@ Never ask for the password in chat or put it on a command line. Use a throwaway 
 
 - account: `login` `logout` `state` `profile`
 - `wardrobes`, `wardrobe <w>` | `new` `rename` `delete` `leave` `share` `unshare`
-- `items [w]`, `item <i>` | `new` `set` `put` `take` `delete`; `types [word]` for `type=`
+- `items [w]`, `item <i>` | `new` `set` `put` `take` `delete`; `types` (families, `+n` = more kinds) or `types <word>` (`types turtle`, `types knit`) for `type=`
 - `outfits [w]`, `outfit <o>` | `new` `set` `wear` `strip` `layer` `save` `delete`
 - `body` | `set` `measure` `restore` `delete`
 - `friends`, `friend add|accept|decline|remove <email>`, `feed`

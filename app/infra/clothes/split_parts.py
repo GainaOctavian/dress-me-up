@@ -31,6 +31,9 @@ PARTS = {
     "toigo_female_blazer": ("toigo_female_suit", "mannequin_female", [0]),
     "toigo_male_jacket": ("toigo_male_suit_3", "mannequin_male", [0]),
     "toigo_female_jacket": ("toigo_female_suit_2", "mannequin_female", [0]),
+    "toigo_male_blazer_double": ("toigo_male_double-breasted_suit", "mannequin_male", [1]),
+    "toigo_female_blazer_double": ("toigo_female_double-breasted_suit", "mannequin_female", [1]),
+    "toigo_dinner_jacket": ("toigo_suit_with_dinner_jacket", "mannequin_male", [0]),
     "toigo_tie": ("toigo_male_suit_tie_and_jacket", "mannequin_male", [2, 4]),
     "toigo_bow_tie": ("toigo_suit_with_jacket_and_bowtie", "mannequin_male", [3, 4, 5]),
 }
