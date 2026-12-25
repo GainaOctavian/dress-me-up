@@ -19,7 +19,7 @@ from typing import List, Optional
 import numpy as np
 
 from app.backend.common import layering
-from app.backend.renderer import collision, dress, fabric, glb, mhclo, shading, shape
+from app.backend.renderer import collision, dress, fabric, glb, mhclo, shading, shape, trims
 
 CLOTHES = Path(os.getenv("CLOTHES", "/clothes"))
 
@@ -66,7 +66,6 @@ MODEL = {
     "off_shoulder_top": _both("punkduck_off-shoulder_long-sleeve_top"),
     "hoodie": _both("elvs_hooded_sweat_jacket1"),
     **dict.fromkeys(["sweater", "sweatshirt"], _LONG_TEE),
-    **dict.fromkeys(["turtleneck", "mock_neck"], _SUIT),
     "cable_knit": _both("toigo_fisherman_sweater"),
     "fair_isle_sweater": _both("mindfront_lusekofta"),
     "cardigan": _both("mindfront_cardigan_long_open_front"),
@@ -370,6 +369,20 @@ def marks(j: dict) -> mhclo.Marks:
                        knee=z("lowerleg01"), ankle=z("foot"), legs=tuple(zip(pair("upperleg01"), pair("foot"))))
 
 
+# pieces grown on the garment's edges (trims.py), for the plain models that have none of their own
+_KNIT = trims.Trim("crew", cuffs=0.05, hem=0.05)
+TRIMS = {
+    **dict.fromkeys(["sweater", "sweatshirt"], _KNIT),
+    "turtleneck": trims.Trim("roll", cuffs=0.06, hem=0.05),
+    "mock_neck": trims.Trim("mock", cuffs=0.05, hem=0.05),
+    **dict.fromkeys(["v_neck_sweater", "sweater_vest"], trims.Trim("crew", cuffs=0.05, hem=0.05)),
+    "sweater_dress": trims.Trim("roll", cuffs=0.06, hem=0.04),
+    **dict.fromkeys(["t_shirt", "long_sleeve_tee", "raglan_tee", "t_shirt_dress"], trims.Trim("crew")),
+    "thermal_top": trims.Trim("crew", cuffs=0.04),
+    "henley": trims.Trim("crew", cuffs=0.03, buttons=3),
+}
+TRIMMED = {_LONG_TEE[0], "elvs_crude_t-shirt_male", "joepal_crude_t-shirt_female"}
+
 # families whose photo says nothing about the 3D cut (small, tied or two-in-one pieces)
 NOT_MEASURED = {"bra", "swimsuit", "underwear", "corset", "poncho", "jumpsuit", "ballet_dress"}
 # how deep a V the neck is cut below the model's own neckline, metres
@@ -465,6 +478,14 @@ def _runs_like(c: mhclo.Clothes, seen: dict, two_legs: bool, rest_verts: np.ndar
 
 def tailored(sub: str, model: str, c: mhclo.Clothes, rest_verts: np.ndarray, m: mhclo.Marks,
              alpha: Optional[np.ndarray] = None) -> mhclo.Clothes:
+    """The type's `model` cut to it and to the item's photo, with its pieces."""
+    out = _cut(sub, model, c, rest_verts, m, alpha)
+    trim = layering.lookup(TRIMS, sub)
+    return trims.add(out, rest_verts, m, trim) if trim and model in TRIMMED else out
+
+
+def _cut(sub: str, model: str, c: mhclo.Clothes, rest_verts: np.ndarray, m: mhclo.Marks,
+         alpha: Optional[np.ndarray] = None) -> mhclo.Clothes:
     """The type's `model` (folder name) cut to its own length, sleeves and
     width, then to what the item's photo shows (`alpha`: its cutout's)."""
     info = layering.SUBCATEGORIES[sub]
@@ -959,7 +980,8 @@ def _render_outfit(body: dress.BodySpec, pose_id: str, garments: List[dress.Garm
         if not rigid and len(tv):
             # Subdivide low-poly garments (e.g. crude tee, wool pants, shorts) first,
             # then run ONE single tight push_out pass so layers never double-inflate.
-            if len(obj.data.polygons) < 4000:
+            # (trimmed models are the low-poly ones: their fine bands don't make the cloth smooth)
+            if len(obj.data.polygons) < 4000 or (isinstance(c, mhclo.Clothes) and c.pieces):
                 sub = obj.modifiers.new("subsurf", "SUBSURF")
                 sub.levels = sub.render_levels = 1
                 sub.boundary_smooth = "PRESERVE_CORNERS"
@@ -1024,7 +1046,7 @@ if __name__ == "__main__":
     # self-check: every type is drawn from a model that exists, drawn as a
     # band, or knowingly not drawn; no table names a type that doesn't exist
     root = Path(__file__).resolve().parents[2] / "infra" / "clothes"
-    for table in (MODEL, BANDS, TAILOR_FIT, SHAFT, FLARE, V_NECK, dict.fromkeys(BUCKLED | CUT_ROOTS | NOT_MEASURED)):
+    for table in (MODEL, BANDS, TAILOR_FIT, SHAFT, FLARE, V_NECK, TRIMS, dict.fromkeys(BUCKLED | CUT_ROOTS | NOT_MEASURED)):
         assert not set(table) - set(layering.SUBCATEGORIES), set(table) - set(layering.SUBCATEGORIES)
     drawn = 0
     for key in layering.SUBCATEGORIES:
@@ -1038,7 +1060,7 @@ if __name__ == "__main__":
     used = {m for pair in MODEL.values() for m in pair or ()}
     kept = {f.parent.name for f in root.glob("*/*.mhclo")}
     assert kept == used, (kept - used, used - kept)
-    assert SLEEVELESS | set(FROM_WAIST) <= used
+    assert SLEEVELESS | set(FROM_WAIST) | TRIMMED <= used
     # all of them recut on a stand-in body with the base mesh's proportions
     j = {"upperarm01": (0.17, 0, 1.45), "wrist": (0.48, -0.05, 1.12), "upperleg01": (0.10, 0, 0.93),
          "lowerleg01": (0.12, 0, 0.49), "foot": (0.14, 0, 0.06)}

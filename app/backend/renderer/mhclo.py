@@ -64,10 +64,17 @@ class Clothes:
     # set by `recut`: the vertices moved in rest pose, and those added on a cut
     stretch: Optional[np.ndarray] = None    # (n, 3) metres, Anny axes
     cuts: tuple = ()        # per cut: ((m, 2) vertex pairs, (m,) position between them)
+    # set by `attach` (trims.py), after the cuts, per piece: ((m, 3) garment vertices,
+    # (m, 3) weights, (m, 3) offset from there at rest, (m, 3, 3) those triangles' rest frames)
+    pieces: tuple = ()
 
     def _with_cuts(self, v: np.ndarray) -> np.ndarray:
         for pairs, t in self.cuts:
             v = np.vstack([v, v[pairs[:, 0]] * (1 - t[:, None]) + v[pairs[:, 1]] * t[:, None]])
+        for corners, weights, offset, frames in self.pieces:
+            now, ok = _tri_frames(v[corners])
+            turned = np.einsum("nij,nkj,nk->ni", now, frames, offset)
+            v = np.vstack([v, (v[corners] * weights[:, :, None]).sum(axis=1) + np.where(ok[:, None], turned, offset)])
         return v
 
     def _scale(self, mh_ref: np.ndarray) -> np.ndarray:
@@ -79,7 +86,8 @@ class Clothes:
     def active_mask(self) -> np.ndarray:
         """Boolean mask of vertices actually used by `self.faces` (split_parts
         keeps all suit vertices in .mhclo/.obj while dropping other parts' faces)."""
-        mask = np.zeros(len(self.refs) + sum(len(t) for _, t in self.cuts), dtype=bool)
+        mask = np.zeros(len(self.refs) + sum(len(t) for _, t in self.cuts)
+                        + sum(len(p[0]) for p in self.pieces), dtype=bool)
         for f in self.faces:
             for idx in f:
                 if 0 <= idx < len(mask):
@@ -283,6 +291,15 @@ class Marks:
             d.append(np.linalg.norm(v - sh - along[:, None] * axis, axis=1))
         i = np.argmin(d, axis=0)
         return np.choose(i, s), np.choose(i, d)
+
+
+def attach(c: Clothes, rest_body: np.ndarray, corners: np.ndarray, weights: np.ndarray, points: np.ndarray) -> Clothes:
+    """`c` with `points` (rest pose) added after its vertices, each carried by
+    three of the garment's own. The caller adds the faces; don't recut after."""
+    v = c.fit(rest_body)
+    frames, _ = _tri_frames(v[corners])
+    offset = points - (v[corners] * weights[:, :, None]).sum(axis=1)
+    return replace(c, pieces=c.pieces + ((corners, weights, offset, frames),))
 
 
 def outline(c: Clothes, rest_body: np.ndarray) -> np.ndarray:
