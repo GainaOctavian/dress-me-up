@@ -1,6 +1,6 @@
 """Re-queue every processed photo for a partial pass; safe to re-run.
     docker compose -f app/infra/compose/compose.yaml exec worker python -m app.backend.worker.backfill [suggest|fit]
-- suggest (default): CLIP suggestions, fills empty item fields only (plan 11)
+- suggest (default): type, tag and neckline suggestions, fills empty item fields only (plan 11)
 - fit: garment anchors for the outfit editor (plan 13)
 - reprocess: full pipeline again (new outputs, e.g. the glow-free cutout);
   item fields are still only filled when empty

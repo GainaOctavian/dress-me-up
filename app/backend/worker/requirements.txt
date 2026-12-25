@@ -9,9 +9,9 @@ python-dotenv==1.2.1
 boto3==1.43.116
 pika==1.3.2
 bcrypt==5.0.0  # imported by common/stringproc
-# image pipeline (torch is installed from the CPU-only index in the Dockerfile)
+# image pipeline: every model runs on onnxruntime
 rembg[cpu]==2.0.85
-open_clip_torch==3.3.0
+tokenizers==0.23.3  # 1.x dropped Tokenizer.encode
 pillow
 numpy
 scipy  # plain-background mask (connected components)

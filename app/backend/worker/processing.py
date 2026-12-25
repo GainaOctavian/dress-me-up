@@ -1,6 +1,6 @@
 """Image pipeline for clothing photos:
 cut out the item, add an indigo glow on its contour, detect colors (pixels)
-and suggest category + tags (CLIP zero-shot). Pure functions, no I/O,
+and suggest category + tags (FashionSigLIP zero-shot, vision.py). Pure functions, no I/O,
 so it can be checked on local files."""
 import io
 from functools import lru_cache
@@ -9,7 +9,7 @@ import numpy as np
 from PIL import Image, ImageFilter
 
 from app.backend.common import layering
-from app.backend.worker import anchors
+from app.backend.worker import anchors, vision
 
 MAX_SIDE = 1024
 GLOW_RGB = (99, 102, 241)  # app primarySoft (#6366f1)
@@ -182,15 +182,15 @@ def dominant_colors(cutout: Image.Image, k: int = 4, min_share: float = 0.15) ->
             names.append(name)
     return names[:3]
 
-# ---------------------------------------------------------------- CLIP tags
+# ---------------------------------------------------------------- type and tags
 
 
 # garment types come from common/layering.py (plan 11): the best match sets
 # subcategory + category, and its label becomes a tag
 GARMENTS = {key: sub.prompt for key, sub in layering.SUBCATEGORIES.items()}
-# Two steps, because hundreds of close prompts at once would make CLIP miss
+# Two steps, because hundreds of close prompts at once would make it miss
 # what it gets right: first the family (tee, sweater, boots, ...), then a
-# variant of it (turtleneck) only when CLIP is fairly sure; else the plain type.
+# variant of it (turtleneck) only when it is fairly sure; else the plain type.
 FAMILIES = {}
 for _key in GARMENTS:
     FAMILIES.setdefault(layering.family(_key), []).append(_key)
@@ -207,14 +207,15 @@ def pick_type(probs_of) -> str:
     kind, p = best(FAMILIES[root])
     return kind if p >= VARIANT_MIN_PROB else root
 
-# one tag per group, only when CLIP is fairly sure
+
+# one tag per group, only when the model is fairly sure
 TAG_GROUPS = {
     # no "business" (overlaps formal, landed on graphic tees) and no
-    # "nylon" (CLIP picked it for nearly everything)
+    # "nylon" (picked for nearly everything)
     "style": ["casual", "formal", "sporty", "streetwear", "outdoor", "vintage"],
     "pattern": ["plain", "striped", "plaid", "graphic print", "logo"],
     "material": ["denim", "leather", "knit", "cotton", "wool", "suede", "canvas"],
-    # "all-season" lets CLIP decline instead of forcing summer vs winter
+    # "all-season" lets it decline instead of forcing summer vs winter
     "season": ["summer", "winter", "all-season"],
 }
 # tuned on the seed photos: lower values made "nylon"/"business"/"winter"
@@ -223,54 +224,55 @@ TAG_MIN_PROB = {"style": 0.5, "pattern": 0.45, "material": 0.55, "season": 0.6}
 SKIP_TAGS = {"plain", "all-season"}  # informative for the model, noise as a tag
 
 
+# the neckline, for the 3D garment (renderer `outfit3d.SEEN_NECK`): tells apart
+# what a plain "sweater" or "t-shirt" leaves open
+NECKS = {
+    "round": "a garment with a round crew neck",
+    "v": "a garment with a v-neck",
+    "high": "a garment with a turtleneck",
+    "collar": "a garment with a shirt collar",
+    "hood": "a garment with a hood",
+}
+NECK_MIN_PROB = 0.6  # on labelled photos: right ones 0.42-1.0, a wrong pick stayed under
+
+
 @lru_cache(maxsize=1)
-def _clip():
-    import open_clip
-    import torch
-    model, _, preprocess = open_clip.create_model_and_transforms(
-        "ViT-B-32", pretrained="laion2b_s34b_b79k"
-    )
-    model.eval()
-    tokenizer = open_clip.get_tokenizer("ViT-B-32")
-
-    def encode_texts(texts):
-        with torch.no_grad():
-            t = model.encode_text(tokenizer(texts))
-        return t / t.norm(dim=-1, keepdim=True)
-
-    prompts = {
-        "garment": encode_texts([f"a product photo of {p}" for p in GARMENTS.values()]),
-        **{group: encode_texts([f"a photo of {t} clothing" for t in tags])
+def _prompts() -> dict:
+    return {
+        "garment": vision.embed_texts([f"a product photo of {p}" for p in GARMENTS.values()]),
+        "neck": vision.embed_texts(list(NECKS.values())),
+        **{group: vision.embed_texts([f"a photo of {t} clothing" for t in tags])
            for group, tags in TAG_GROUPS.items()},
     }
-    return model, preprocess, prompts
 
 
 def suggest(cutout: Image.Image) -> dict:
-    """{"subcategory", "category", "tags"} from CLIP zero-shot."""
-    import torch
-    model, preprocess, prompts = _clip()
-    # CLIP was trained on normal photos: show it the item on white
+    """{"subcategory", "category", "tags", "neck"} read off the photo."""
+    prompts = _prompts()
+    # trained on normal photos: show it the item on white
     flat = Image.new("RGB", cutout.size, (255, 255, 255))
     flat.paste(cutout, mask=cutout.getchannel("A"))
-    with torch.no_grad():
-        img = model.encode_image(preprocess(flat).unsqueeze(0))
-    img = img / img.norm(dim=-1, keepdim=True)
-
-    def probs(text_features):
-        return (100.0 * img @ text_features.T).softmax(dim=-1)[0]
+    image = vision.embed_image(flat)
 
     garment_keys = list(GARMENTS)
-    garment = pick_type(lambda types: probs(prompts["garment"][[garment_keys.index(t) for t in types]]))
+    garment = pick_type(lambda types: vision.probabilities(
+        image, prompts["garment"][[garment_keys.index(t) for t in types]]))
     sub = layering.SUBCATEGORIES[garment]
     # "turtleneck" + "sweater": both are words people filter by
     tags = [layering.SUBCATEGORIES[t].label.lower() for t in layering.lineage(garment)]
     for group, names in TAG_GROUPS.items():
-        p = probs(prompts[group])
+        p = vision.probabilities(image, prompts[group])
         best = int(p.argmax())
+        if names[best] == "canvas" and sub.category in ("top", "bottom", "dress"):
+            continue  # it calls any plain cotton that, and the 3D material follows the tag
         if float(p[best]) >= TAG_MIN_PROB[group] and names[best] not in SKIP_TAGS:
             tags.append(names[best])
-    return {"subcategory": garment, "category": sub.category, "tags": tags}
+    neck = None
+    if sub.slot in (layering.Slot.TORSO, layering.Slot.FULL):
+        p = vision.probabilities(image, prompts["neck"])
+        if float(p.max()) >= NECK_MIN_PROB:
+            neck = list(NECKS)[int(p.argmax())]
+    return {"subcategory": garment, "category": sub.category, "tags": tags, "neck": neck}
 
 
 def process(original: bytes) -> dict:

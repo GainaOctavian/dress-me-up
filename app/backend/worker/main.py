@@ -51,7 +51,7 @@ def merge_into_item(asset_id: str, result: dict) -> None:
     if not categories and result.get("category"):
         update["categories"] = categories = [result["category"]]
     # only a type that agrees with the item's category (the user may have
-    # picked "top" for something CLIP calls a coat)
+    # picked "top" for something the model calls a coat)
     if (not item.get("subcategory") and result.get("subcategory")
             and result["category"] in categories):
         update["subcategory"] = result["subcategory"]
@@ -92,8 +92,9 @@ def handle(asset_id: str) -> None:
         "metadata.tags": result["tags"],
         "metadata.category": result["category"],
         "metadata.subcategory": result["subcategory"],
+        "metadata.neck": result["neck"],
         "metadata.fit": result["fit"],
-        "metadata.model": "u2net + plain-bg mask + ViT-B-32/laion2b",
+        "metadata.model": "u2net + plain-bg mask + FashionSigLIP",
         "metadata.seconds": round(time.monotonic() - started, 2),
     }})
     merge_into_item(asset_id, result)
@@ -107,7 +108,7 @@ def handle(asset_id: str) -> None:
 
 
 def suggest_only(asset_id: str) -> None:
-    """Re-run just the CLIP suggestions on an already processed cutout
+    """Re-run just the suggestions on an already processed cutout
     (backfill after the garment vocabulary changes, e.g. plan 11 types)."""
     asset = _assets().find_one({"_id": asset_id})
     if not asset or asset.get("status") != Status.PROCESSED:
@@ -116,6 +117,7 @@ def suggest_only(asset_id: str) -> None:
     result = processing.suggest(cutout)
     _assets().update_one({"_id": asset_id}, {"$set": {
         "metadata.subcategory": result["subcategory"],
+        "metadata.neck": result["neck"],
         "metadata.category": result["category"],
     }})
     merge_into_item(asset_id, result)
@@ -251,7 +253,7 @@ def sweeper_loop() -> None:
 def main() -> None:
     log.info("loading models…")
     processing._rembg_session()
-    processing._clip()
+    processing._prompts()
     threading.Thread(target=sweeper_loop, daemon=True).start()
     while True:  # reconnect forever: RabbitMQ may restart under us
         try:

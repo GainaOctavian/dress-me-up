@@ -1,6 +1,6 @@
 """Layering model (plan 11): what each garment type is, where it sits on the
 body and in which order layers are drawn. Single source of truth for the API,
-the worker (CLIP prompts) and the app (served by GET /meta/layering).
+the worker (its recognition prompts) and the app (served by GET /meta/layering).
 
 Types come in families: a root type ("sweater") and its variants
 ("turtleneck", like="sweater"). A variant only states what differs; whatever a
@@ -48,7 +48,7 @@ class Sub(NamedTuple):
     slot: Slot
     role: Role
     label: str         # shown in the app
-    prompt: str        # CLIP text ("a product photo of ...")
+    prompt: str        # what the worker's model is asked ("a product photo of ...")
     tucked: bool = False  # default for tops: drawn under the trousers
     like: Optional[str] = None      # parent type: a variant looks like it unless stated (its length isn't copied
                                     # here, so None = the parent's; read it with `lookup`)
