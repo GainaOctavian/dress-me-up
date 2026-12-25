@@ -60,6 +60,7 @@ class Garment:
     tags: Tuple[str, ...] = ()
     tucked: bool = False
     into_shoes: bool = False
+    neck: Optional[str] = None  # the neckline the worker saw: round, v, high, collar, hood
 
 
 @lru_cache(maxsize=1)

@@ -64,6 +64,7 @@ def garments(db, outfit: models.Outfit):
             tags=tags,
             tucked=tucked,
             into_shoes=bool(oi.into_shoes),
+            neck=meta.get("neck"),
         ))
     return out
 
